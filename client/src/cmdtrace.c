@@ -16,6 +16,7 @@
 // Trace commands
 //-----------------------------------------------------------------------------
 #include "cmdtrace.h"
+#include "tracecheck.h"
 #include "traceexport.h"
 
 #include <ctype.h>
@@ -1656,7 +1657,7 @@ static int CmdTraceLoad(const char *Cmd) {
     return PM3_SUCCESS;
 }
 
-// -t of `trace export`
+// -t of `trace export` and `trace check`
 static int trace_14443_type(const char *type, uint8_t *protocol) {
     if (type[0] == 0 || strcmp(type, "14ab") == 0) {
         *protocol = PROTO_14443AB;
@@ -1737,6 +1738,49 @@ static int CmdTraceExport(const char *Cmd) {
         return res;
     }
     return trace_export(gs_trace, gs_traceLen, protocol, filename, what ? what : TRACE_EXPORT_ALL);
+}
+
+static int CmdTraceCheck(const char *Cmd) {
+
+    CLIParserContext *ctx;
+    CLIParserInit(&ctx, "trace check",
+                  "Check an ISO14443 trace against ISO/IEC 14443-3/-4 and EMV Contactless Level 1 v4.0\n"
+                  "Frame timing, activation parameters and blocks. What a sniffer can not see, the field,\n"
+                  "the modulation, is not judged, and this is no conformance test",
+                  "trace check -t 14ab              -> download from device\n"
+                  "trace check -1 -t 14a -v         -> use trace buffer, list all findings\n"
+                  "trace check -1 -f findings.csv   -> findings to a file as well"
+                 );
+    void *argtable[] = {
+        arg_param_begin,
+        arg_lit0("1", "buffer", "use data from trace buffer"),
+        arg_str0("t", "type", "<14a|14b|14ab>", "protocol of the trace (def 14ab)"),
+        arg_str0("f", "file", "<fn>", "write the findings to this CSV file"),
+        arg_lit0("v", "verbose", "list all findings"),
+        arg_param_end
+    };
+    CLIExecWithReturn(ctx, Cmd, argtable, true);
+
+    bool use_buffer = arg_get_lit(ctx, 1);
+    int tlen = 0;
+    char type[10] = {0};
+    CLIParamStrToBuf(arg_get_str(ctx, 2), (uint8_t *)type, sizeof(type), &tlen);
+    str_lower(type);
+    int fnlen = 0;
+    char filename[FILE_PATH_SIZE] = {0};
+    CLIParamStrToBuf(arg_get_str(ctx, 3), (uint8_t *)filename, FILE_PATH_SIZE, &fnlen);
+    bool verbose = arg_get_lit(ctx, 4);
+    CLIParserFree(ctx);
+
+    uint8_t protocol = 0;
+    int res = trace_14443_type(type, &protocol);
+    if (res == PM3_SUCCESS) {
+        res = trace_get(use_buffer);
+    }
+    if (res != PM3_SUCCESS) {
+        return res;
+    }
+    return trace_check(gs_trace, gs_traceLen, protocol, fnlen ? filename : NULL, verbose);
 }
 
 static int CmdTraceSave(const char *Cmd) {
@@ -2198,6 +2242,7 @@ int CmdTraceList(const char *Cmd) {
 static command_t CommandTable[] = {
     {"help",    CmdHelp,          AlwaysAvailable, "This help"},
     {"clear",   CmdTraceClear,    AlwaysAvailable, "Clear the client side trace buffer"},
+    {"check",   CmdTraceCheck,    AlwaysAvailable, "Check ISO14443 trace against ISO/IEC 14443 and EMV Level 1"},
     {"export",  CmdTraceExport,   AlwaysAvailable, "Export ISO14443 trace to CSV and XML of test tools"},
     {"extract", CmdTraceExtract,  AlwaysAvailable, "Extract authentication challenges found in trace"},
     {"list",    CmdTraceList,     AlwaysAvailable, "List protocol data in trace buffer"},

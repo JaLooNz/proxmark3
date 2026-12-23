@@ -3,6 +3,7 @@ All notable changes to this project will be documented in this file.
 This project uses the changelog in accordance with [keepchangelog](http://keepachangelog.com/). Please use this to write notable changes, which is not the same as git commit log...
 
 ## [unreleased][unreleased]
+- Added `trace check` - ISO14443 traces against ISO/IEC 14443-3/-4 and EMV Contactless Level 1, timing, activation and blocks
 - Added `trace export` - ISO14443 traces as frame list CSV, FrameLayer and HigherLayer XML
 - Added `hf 14ab sniff` / `hf 14ab list` - PM5, combined ISO14443-A/B sniffer, the card side follows the last polling command
 - Changed `hf mf info` / `hf 14a info` - detects OTP 2.0 magic tags by nonce timing (@mishamyte)
