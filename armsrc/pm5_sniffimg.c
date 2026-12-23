@@ -37,10 +37,14 @@
 // objcopy -I binary of the image (armsrc/Makefile, PM5_SNIFF_IMAGE)
 extern const uint8_t _binary_obj_pm5_sniff_bin_start[];
 extern const uint8_t _binary_obj_pm5_sniff_bin_end[];
+// the combined ISO14443-A/B sniffer, PM5_HF_14AB_IMAGE
+extern const uint8_t _binary_obj_pm5_hf_14ab_bin_start[];
+extern const uint8_t _binary_obj_pm5_hf_14ab_bin_end[];
 
 typedef enum {
     PM5_SRAM_FLASH,             // the FPGA runs the image from its own flash
     PM5_SRAM_SNIFF,             // the embedded sniffer image
+    PM5_SRAM_SNIFFAB,           // the embedded combined ISO14443-A/B sniffer image
     PM5_SRAM_USER,              // loaded by `hw fpga config -s`: left alone
 } pm5_sram_t;
 
@@ -194,13 +198,10 @@ static bool pm5_sram_load(const uint8_t *img, uint32_t len, uint8_t speed) {
     return ok;
 }
 
-bool Pm5SniffImgLoad(void) {
+static bool pm5_img_load(pm5_sram_t which, const uint8_t *img, uint32_t len) {
     if (s_sram != PM5_SRAM_FLASH) {
-        return (s_sram == PM5_SRAM_SNIFF);
+        return (s_sram == which);
     }
-
-    const uint8_t *img = _binary_obj_pm5_sniff_bin_start;
-    uint32_t len = _binary_obj_pm5_sniff_bin_end - _binary_obj_pm5_sniff_bin_start;
 
     uint32_t t0 = GetTickCount();
     bool ok = false;
@@ -214,23 +215,33 @@ bool Pm5SniffImgLoad(void) {
 
     if (ok == false) {
         if (g_dbglevel >= DBG_ERROR) {
-            DbpString(_RED_("FPGA: 14a sniffer image did not load, sniffing at 106 kbit/s with the image in the FPGA's flash"));
+            DbpString(_RED_("FPGA: sniffer image did not load, the image in the FPGA's flash is back"));
         }
         pm5_reload_flash_image();
         pm5_resend_thresholds();
         return false;
     }
 
-    s_sram = PM5_SRAM_SNIFF;
+    s_sram = which;
     pm5_resend_thresholds();
     if (g_dbglevel >= DBG_DEBUG) {
-        Dbprintf("FPGA: 14a sniffer image loaded into SRAM in %u ms", GetTickCountDelta(t0));
+        Dbprintf("FPGA: sniffer image loaded into SRAM in %u ms", GetTickCountDelta(t0));
     }
     return true;
 }
 
+bool Pm5SniffImgLoad(void) {
+    return pm5_img_load(PM5_SRAM_SNIFF, _binary_obj_pm5_sniff_bin_start,
+                        _binary_obj_pm5_sniff_bin_end - _binary_obj_pm5_sniff_bin_start);
+}
+
+bool Pm5SniffImgLoadAB(void) {
+    return pm5_img_load(PM5_SRAM_SNIFFAB, _binary_obj_pm5_hf_14ab_bin_start,
+                        _binary_obj_pm5_hf_14ab_bin_end - _binary_obj_pm5_hf_14ab_bin_start);
+}
+
 void Pm5SniffImgRestore(void) {
-    if (s_sram != PM5_SRAM_SNIFF || s_keep) {
+    if ((s_sram != PM5_SRAM_SNIFF && s_sram != PM5_SRAM_SNIFFAB) || s_keep) {
         return;
     }
     uint32_t t0 = GetTickCount();

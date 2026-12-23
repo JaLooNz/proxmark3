@@ -99,6 +99,9 @@
 #define FPGA_MAJOR_MODE_HF_SNIFF                    (3<<6)
 #define FPGA_MAJOR_MODE_HF_ISO18092                 (4<<6)
 #define FPGA_MAJOR_MODE_HF_GET_TRACE                (5<<6)
+#ifdef PM5
+#define FPGA_MAJOR_MODE_HF_ISO14443AB               (6<<6) // combined ISO14443-A/B sniffer, no options
+#endif
 #define FPGA_MAJOR_MODE_OFF                         (7<<6)
 
 // Options for LF_READER

@@ -105,6 +105,7 @@
 #ifdef WITH_ICSD
 #include "pm5_usb_host_cdc.h" // PM5 USB host CDC (ICSD) driver
 #endif
+#include "iso14443ab.h"    // PM5 combined ISO14443-A/B sniffer
 #include "pm5_sniffimg.h"  // PM5 14a sniffer FPGA image in SRAM
 
 
@@ -2596,6 +2597,16 @@ static void PacketReceived(PacketCommandNG *packet) {
         case CMD_HF_ISO14443B_SNIFF: {
             SniffIso14443b();
             reply_ng(CMD_HF_ISO14443B_SNIFF, PM3_SUCCESS, NULL, 0);
+            break;
+        }
+        case CMD_HF_ISO14443AB_SNIFF: {
+#if defined(PM5) && defined(PM5_SNIFF_EMBED)
+            reply_ng(CMD_HF_ISO14443AB_SNIFF, SniffIso14443ab(), NULL, 0);
+            // the image from the FPGA's flash back once the client has the reply
+            Pm5SniffImgRestore();
+#else
+            reply_ng(CMD_HF_ISO14443AB_SNIFF, PM3_ENOTIMPL, NULL, 0);
+#endif
             break;
         }
         case CMD_HF_ISO14443B_SIMULATE: {

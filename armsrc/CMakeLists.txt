@@ -249,9 +249,10 @@ endif ()
 # Build without the image with -DPM5_SNIFF_IMAGE= (empty): the sniffer then stays at 106 kbit/s.
 if (PM5)
     set(PM5_SNIFF_IMAGE ${CMAKE_CURRENT_LIST_DIR}/../fpga/fpga_pm5_sniff14a.bin CACHE STRING "PM5 14a sniffer FPGA image")
+    set(PM5_HF_14AB_IMAGE ${CMAKE_CURRENT_LIST_DIR}/../fpga/fpga_pm5_hf_14ab.bin CACHE STRING "PM5 combined 14a/14b sniffer FPGA image")
     set(SRC_PM5_SNIFF pm5_sniff_hbr.c pm5_edges.c)
     if (NOT "${PM5_SNIFF_IMAGE}" STREQUAL "")
-        list(APPEND SRC_PM5_SNIFF pm5_sniffimg.c)
+        list(APPEND SRC_PM5_SNIFF pm5_sniffimg.c iso14443ab.c)
         list(APPEND APP_CFLAGS -DPM5_SNIFF_EMBED)
     endif ()
 else ()
@@ -538,19 +539,28 @@ add_custom_command(
 )
 
 # ---------------- 3b. Create pm5_sniff_bit.o ----------------
-#  The PM5 14a sniffer image as _binary_obj_pm5_sniff_bin_start / _end, in flash, linked as an object
+#  The PM5 sniffer images as _binary_obj_pm5_sniff_bin_start / _end (hf 14a sniff) and pm5_hf_14ab (hf 14ab sniff), in flash, linked
+#  as objects
 if (PM5 AND NOT "${PM5_SNIFF_IMAGE}" STREQUAL "")
-    get_filename_component(PM5_SNIFF_O ${OBJDIR}/pm5_sniff_bit.o ABSOLUTE)
-    add_custom_command(
-            OUTPUT ${PM5_SNIFF_O}
-            WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
-            COMMAND ${CMAKE_COMMAND} -E copy ${PM5_SNIFF_IMAGE} ${OBJDIR_NAME}/pm5_sniff.bin
-            COMMAND ${CMAKE_OBJCOPY} -O elf32-littlearm -I binary -B arm --rename-section .data=.rodata.pm5_sniff,alloc,load,readonly,data,contents ${OBJDIR_NAME}/pm5_sniff.bin ${PM5_SNIFF_O}
-            DEPENDS ${PM5_SNIFF_IMAGE}
-            COMMENT "Call the objcopy to convert the PM5 14a sniffer image to elf file."
-            VERBATIM
-    )
-    set_source_files_properties(${PM5_SNIFF_O} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+    set(PM5_SNIFF_O)
+    foreach (img pm5_sniff:${PM5_SNIFF_IMAGE} pm5_hf_14ab:${PM5_HF_14AB_IMAGE})
+        string(FIND "${img}" ":" sep)
+        string(SUBSTRING "${img}" 0 ${sep} name)
+        math(EXPR sep "${sep} + 1")
+        string(SUBSTRING "${img}" ${sep} -1 file)
+        get_filename_component(obj ${OBJDIR}/${name}_bit.o ABSOLUTE)
+        add_custom_command(
+                OUTPUT ${obj}
+                WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+                COMMAND ${CMAKE_COMMAND} -E copy ${file} ${OBJDIR_NAME}/${name}.bin
+                COMMAND ${CMAKE_OBJCOPY} -O elf32-littlearm -I binary -B arm --rename-section .data=.rodata.${name},alloc,load,readonly,data,contents ${OBJDIR_NAME}/${name}.bin ${obj}
+                DEPENDS ${file}
+                COMMENT "Call the objcopy to convert the PM5 sniffer image ${name} to elf file."
+                VERBATIM
+        )
+        set_source_files_properties(${obj} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+        list(APPEND PM5_SNIFF_O ${obj})
+    endforeach ()
 else ()
     set(PM5_SNIFF_O)
 endif ()

@@ -26,6 +26,9 @@
 // the load failed (the image in the FPGA's flash is back) or `hw fpga config -s` loaded another one.
 bool Pm5SniffImgLoad(void);
 
+// The same for the image of the combined ISO14443-A/B sniffer.
+bool Pm5SniffImgLoadAB(void);
+
 // Reload the image from the FPGA's own flash if the sniffer image is loaded and not kept.
 void Pm5SniffImgRestore(void);
 
