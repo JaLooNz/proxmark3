@@ -50,7 +50,7 @@ Contactless Interface Specification v4.0 (January 2026). *Tested* means in simul
 | Load modulation amplitude | 22 / sqrt(H) mV and up | depends on the antenna and the distance. The subcarrier needs about 30 of the ADC's 1024 steps, peak to peak |
 | Load modulation phase | any mix of amplitude and phase, EMV asks for I/Q reception | **does not meet**: the front end is a peak detector. Where the load modulation is phase only, the card is not seen; move the antenna a little |
 | Subcarrier phase drift | 30 / 40 degrees | expected to be met by type B and type A above 106 kbit/s (BPSK, up to 90 degrees), not tested. Type A at 106 kbit/s does not use the phase |
-| EMD, noise of the card before its answer | ignored below V(E,PCD), and ready again 1280 / fc after a broken frame | **no special handling**, short bogus frames can show up |
+| EMD, noise of the card before its answer | ignored when it ends 1280 / fc before the answer (EMV) | met in simulation, for the test pattern of ISO/IEC 10373-6, two whole bytes, random pieces and one long piece: the answer is still decoded, in a few sessions at higher rates not. Pieces with a character in them are in the trace, `trace check` names them; smaller ones are counted at the end of the sniff. The level V(E) can not be measured |
 | Reader power control, approaching card | not in the standards | tested, steps to 50 % and approach from a quarter of the coupling |
 
 What this sniffer can not measure, because the signal is AC coupled and not calibrated: field strength
@@ -72,12 +72,28 @@ EMV is the stricter one. A reader or card that follows ISO/IEC 14443 and is not 
 fails it, for example with 1172 / fc instead of 6780 / fc between a card's answer and the next command,
 with an anticollision loop, a CID or higher bit rates of the card.
 
-Checked: CRC and parity, polling commands and their guard times, FDT of the card (on the bit grid,
-exactly n = 9 in the anticollision), FDT of the reader, TR0 + TR1, TR2, SFGT, FWT and S(WTX), BCC, SAK,
-RATS, ATS, PPS, ATQB, ATTRIB, block coding, block numbers and frame sizes.
+Checked:
+
+| | |
+|---|---|
+| Frames | CRC, parity, length of type B frames (all EGTs together), sizes against FSD and FSC |
+| Anticollision and activation | the order of the steps, BCC, cascade levels, parameters of REQB, RATS, PPS, ATTRIB, ATS and ATQB |
+| Reader timing | guard time before a poll, delay after an answer (FDT, TR2), SFGT, how long it waits for an answer and when it repeats |
+| Card timing | FDT on the bit grid and exactly n = 9 in the anticollision, TR0 + TR1, activation and frame waiting time, S(WTX) extension for the next answer only, quiet time after its own noise (EMD) |
+| Blocks | coding, CID and NAD, block numbers of both sides, chaining of both sides with R(ACK), full blocks in a reader's chain (EMV), repetition of the last block, S(WTX) in pairs with the same WTXM from 1 to 59 and the largest FWT |
+| Presence check | R(NAK) with the right number, answered with R(ACK), 5.1 ms apart (EMV), no more than three without an answer |
+| DESELECT | answered in kind and within 65536 / fc, no block after it. EMV readers do not use it |
+
+At the end it says whether the reader and the card look like EMV or only like ISO/IEC 14443, and why. The
+reader is judged by what breaks EMV rules but none of ISO/IEC 14443, and by habits of EMV readers: polling for
+both types, HLTA right after the ATQA, SELECT of 2PAY.SYS.DDF01, presence check with R(NAK).
 
 The time stamps are good for +- 18 / fc for type A at 106 kbit/s, +- 64 / fc for type B and +- 160 / fc
-at higher rates. A violation smaller than that is not reported.
+at higher rates. A violation smaller than that is not reported. A trace holds frame durations up to 65534 / fc,
+so the times after type B frames of more than about 50 bytes at 106 kbit/s are not judged.
+
+Not in a trace: a field reset, so neither its length nor a wait that ends in one. TR0 and TR1 apart, each EGT,
+the lengths of SOF and EOF, pauses and slopes.
 
 **It is no conformance test.** ISO/IEC 10373-6 and the EMV test plans need calibrated coils, defined
 positions and a tester that provokes errors. A clean trace says that nothing was wrong in this session.
