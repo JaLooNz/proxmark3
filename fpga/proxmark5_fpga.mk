@@ -69,17 +69,20 @@ OC_ENV    =
 OC_PYTHON = python3
 endif
 
+ifeq ($(PM5_NAME),fpga_pm5_hf_14ab)
+    PM5_HDL = $(PM5_HF_14AB_HDL)
+endif
 PM5_BUILD_HDL = $(addprefix ../,$(PM5_HDL))
 PM5_DEFS      = $(foreach d,$(PM5_DEFINES),-D $(d))
 
-.PHONY: all clean help check-tools smoke $(PM5_NAME) $(PM5_NAME)_release fpga_pm5_sniff14a
+.PHONY: all clean help check-tools smoke $(PM5_NAME) $(PM5_NAME)_release fpga_pm5_sniff14a fpga_pm5_hf_14ab
 
 all: $(PM5_NAME)
 
-# The sniffer image is the same build with its own defines, name and build
-# directory.
-ifneq ($(PM5_NAME),fpga_pm5_sniff14a)
-fpga_pm5_sniff14a:
+# The sniffer images are the same build with their own defines, name and build
+# directory, the combined ISO14443-A/B one also has its own list of sources.
+ifeq ($(filter fpga_pm5_sniff14a fpga_pm5_hf_14ab,$(PM5_NAME)),)
+fpga_pm5_sniff14a fpga_pm5_hf_14ab:
 	$(Q)$(MAKE) --no-print-directory -f $(firstword $(MAKEFILE_LIST)) PM5_NAME=$@ PM5_DEFINES="$(PM5_SNIFF14A_DEFINES)" all
 endif
 
@@ -182,6 +185,7 @@ smoke: | check-tools $(PM5_OUT)
 clean:
 	$(Q)$(RMDIR) $(PREFIX)build_$(PM5_NAME)
 	$(Q)$(RMDIR) $(PREFIX)build_fpga_pm5_sniff14a
+	$(Q)$(RMDIR) $(PREFIX)build_fpga_pm5_hf_14ab
 	$(info [-] Build files deleted)
 
 help:
@@ -191,6 +195,7 @@ help:
 	@echo "#   all  - same as $(PM5_NAME)"
 	@echo "#   $(PM5_NAME)_release - Also copies the bitstream to $(PM5_RELEASE_DIR)"
 	@echo "#   fpga_pm5_sniff14a - the 14a sniffer image hf 14a sniff loads into SRAM"
+	@echo "#   fpga_pm5_hf_14ab - the combined ISO14443-A/B sniffer image, hf 14ab sniff"
 	@echo "#   clean - Keeps the bitstream but cleans intermediate build files"
 	@echo "#"
 	@echo "# Device: $(PM5_PART) (family $(PM5_FAMILY))"
