@@ -657,6 +657,25 @@ static bool is_14a_timeslot_frame(const tracelog_hdr_t *hdr, uint8_t *frame, uin
     return (iso14443B_CRC_check(frame, data_len) == TRACE_CRC_OK);
 }
 
+// A trace of the combined A/B sniffer. The device writes no type into the trace, but
+// logs one type at a time, starting with a polling command: follow the reader frames
+static uint8_t gs_14ab_protocol = ISO_14443A;
+
+static uint8_t trace_14ab_protocol(const tracelog_hdr_t *hdr, uint8_t *frame, uint16_t data_len) {
+    if (hdr->isResponse == false) {
+        if (data_len == 1 && hdr->duration < ISO14A_SHORT_FRAME_DURATION && (frame[0] == ISO14443A_CMD_REQA || frame[0] == ISO14443A_CMD_WUPA)) {
+            gs_14ab_protocol = ISO_14443A;
+        } else if (data_len > 2 && (frame[0] == ISO14443B_REQB || frame[0] == ECP_HEADER)) {
+            if (check_crc(CRC_14443_B, frame, data_len)) {
+                gs_14ab_protocol = ISO_14443B;
+            } else if (frame[0] == ECP_HEADER && check_crc(CRC_14443_A, frame, data_len)) {
+                gs_14ab_protocol = ISO_14443A;
+            }
+        }
+    }
+    return gs_14ab_protocol;
+}
+
 static uint32_t printTraceLine(uint32_t tracepos, uint32_t traceLen, uint8_t *trace, uint8_t protocol, bool showWaitCycles, bool markCRCBytes, uint32_t *prev_eot, bool use_us,
                                const uint64_t *mfDicKeys, uint32_t mfDicKeysCount) {
     // sanity check
@@ -683,6 +702,10 @@ static uint32_t printTraceLine(uint32_t tracepos, uint32_t traceLen, uint8_t *tr
                       traceLen
                      );
         return traceLen;
+    }
+
+    if (protocol == PROTO_14443AB) {
+        protocol = trace_14ab_protocol(hdr, hdr->frame, data_len);
     }
 
     // adjust for different time scales
@@ -1750,6 +1773,7 @@ int CmdTraceList(const char *Cmd) {
                   "\n"
                   "trace list -t 14a      -> interpret as " _YELLOW_("ISO14443-A") "\n"
                   "trace list -t 14b      -> interpret as " _YELLOW_("ISO14443-B") "\n"
+                  "trace list -t 14ab     -> interpret as " _YELLOW_("ISO14443-A and B") ", from `hf 14ab sniff`\n"
                   "trace list -t 15       -> interpret as " _YELLOW_("ISO15693") "\n"
                   "trace list -t 7816     -> interpret as " _YELLOW_("ISO7816-4") "\n"
                   "trace list -t calypso  -> interpret as " _YELLOW_("Calypso") "\n"
@@ -1827,6 +1851,7 @@ int CmdTraceList(const char *Cmd) {
     // validate type of output
     if (strcmp(type, "14a") == 0)      protocol = ISO_14443A;
     else if (strcmp(type, "14b") == 0)      protocol = ISO_14443B;
+    else if (strcmp(type, "14ab") == 0)     protocol = PROTO_14443AB;
     else if (strcmp(type, "15") == 0)       protocol = ISO_15693;
     else if (strcmp(type, "7816") == 0)     protocol = ISO_7816_4;
     else if (strcmp(type, "calypso") == 0)  protocol = PROTO_CALYPSO;
@@ -1904,6 +1929,11 @@ int CmdTraceList(const char *Cmd) {
                 PrintAndLogEx(INFO, _YELLOW_("ISO14443A") " - all times are in microseconds");
             else
                 PrintAndLogEx(INFO, _YELLOW_("ISO14443A") " - all times are in carrier periods (1/13.56MHz)");
+        }
+
+        if (protocol == PROTO_14443AB) {
+            gs_14ab_protocol = ISO_14443A;
+            PrintAndLogEx(INFO, _YELLOW_("ISO14443A / ISO14443B") " - all times are in %s", (use_us) ? "microseconds" : "carrier periods (1/13.56MHz)");
         }
 
         if (protocol == THINFILM) {
