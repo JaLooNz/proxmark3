@@ -77,6 +77,13 @@ typedef enum {
     R_BLOCKNUM,
     R_SIZE,
     R_WTX,
+    R_SEQ,
+    R_CHAIN,
+    R_TIMEOUT,
+    R_PRESENCE,
+    R_DESELECT,
+    R_LENGTH,
+    R_EMD,
     R_COUNT
 } rule_id_t;
 
@@ -111,12 +118,33 @@ static const struct {
     [R_PCB]         = {"both",   "block PCB coding",                 "14443-4 7.2.2",      "10.1"},
     [R_BLOCKNUM]    = {"both",   "block numbers",                    "14443-4 7.6.4",      "10.3.3"},
     [R_SIZE]        = {"both",   "frame sizes",                      "14443-4 5.2, 5.3.3", "4.7.4"},
-    [R_WTX]         = {"both",   "S(WTX)",                           "14443-4 7.4",        "10.2.2"},
+    [R_WTX]         = {"both",   "S(WTX), pairs and WTXM",           "14443-4 7.4",        "10.2.2, 10.3.4"},
+    [R_SEQ]         = {"both",   "order of activation",              "14443-3 6.3, 7.4",   "9.3, 9.4"},
+    [R_CHAIN]       = {"both",   "chaining",                         "14443-4 7.6",        "10.3.2, 10.3.4"},
+    [R_TIMEOUT]     = {"reader", "waits and repeats after a timeout", "14443-4 7.6.5.2",   "4.8.1, 10.3.5"},
+    [R_PRESENCE]    = {"both",   "presence check, R(NAK)",           "14443-4 7.6",        "9.5.2, 10.3.4"},
+    [R_DESELECT]    = {"both",   "S(DESELECT)",                      "14443-4 8",          "10.3.6"},
+    [R_LENGTH]      = {"both",   "type B frame length, EGT",         "14443-3 7.1",        "4.5, A.4"},
+    [R_EMD]         = {"card",   "quiet before the answer (EMD)",    "14443-3 8.2",        "4.9.1, A.4"},
 };
 
 typedef struct {
     uint32_t checked[R_COUNT][2];   // [0] ISO, [1] EMV
     uint32_t failed[R_COUNT][2];
+    uint32_t by[R_COUNT][2][2];     // failed, by the sender: [0] reader, [1] card
+    // for the profile of the reader
+    uint32_t polls_a, polls_b;
+    uint32_t halt_poll;             // HLTA right after an ATQA, the polling of EMV
+    uint32_t ppse;                  // SELECT of the payment system environment
+    uint32_t presence;              // presence checks with R(NAK)
+    uint32_t presence_i;            // with an empty I-block
+    uint32_t deselects;
+    uint32_t chains[2];             // chained I-blocks, by sender
+    uint32_t wtx;
+    uint32_t wtx_row, wtx_max;      // requests in a row
+    uint32_t emd;                   // fragments
+    uint32_t emd_quiet;             // shortest time from a fragment to the answer
+    uint32_t activations;
     uint32_t findings;
     bool verbose;
     FILE *csv;
@@ -143,6 +171,7 @@ static void check(result_t *r, rule_id_t rule, uint8_t applies, uint8_t fails, s
     for (uint8_t i = 0; i < 2; i++) {
         r->checked[rule][i] += (applies >> i) & 1;
         r->failed[rule][i] += (fails >> i) & 1;
+        r->by[rule][i][x->response] += (fails >> i) & 1;
     }
     if (fails) {
         note(r, rule, fails, frame, x, what);
@@ -179,10 +208,32 @@ static uint32_t frame_size(uint8_t code) {
     return sizes[MIN(code, ARRAYLEN(sizes) - 1)];
 }
 
+// Where the activation is
+typedef enum {
+    ST_IDLE,
+    ST_READY_A,         // ATQA seen
+    ST_UID,             // part of the UID received
+    ST_ACTIVE_A,        // SAK, UID complete
+    ST_READY_B,         // ATQB seen
+    ST_PROTOCOL,        // ATS or answer to ATTRIB seen: blocks
+    ST_HALTED
+} stage_t;
+
+// What the card has to send
+typedef enum {
+    EX_ANY,
+    EX_I,
+    EX_ACK,
+    EX_REPEAT,
+    EX_DESELECT
+} expect_t;
+
 // Of the card being talked to
 typedef struct {
-    bool active;            // ISO14443-4, blocks
-    bool ats, pps_ok;       // a PPS may come
+    stage_t stage;
+    uint8_t level;          // cascade level, 1 to 3
+    bool more_uid;          // the SAK says the UID goes on
+    bool pps_ok;            // a PPS may come
     uint8_t ta;
     uint8_t cid;
     uint8_t rate_pcd, rate_picc;
@@ -191,7 +242,7 @@ typedef struct {
     uint32_t fwt;           // carrier cycles
     uint32_t wtx;           // multiplier for the next answer
     uint32_t sfgt;          // to keep before the next reader frame
-    int8_t num_pcd;         // block number of the last I-block, -1 none
+    uint32_t sfgt_emv;
     uint8_t wtxm;           // asked for, to be echoed
     bool have_atqb;
     uint8_t atqb[14];
@@ -199,38 +250,181 @@ typedef struct {
     bool tr_reduced;        // ATTRIB allowed a shorter TR0 or TR1
     uint8_t uid[5];
     bool have_uid;
-    bool uid_open;          // more cascade levels follow
+    // blocks
+    bool first;             // no I-block yet
+    uint8_t num_pcd;        // the reader's block number
+    uint8_t num_card;       // the card's
+    expect_t expect;
+    bool chain_pcd;         // the last I-block of the reader was chained
+    bool chain_card;        // the last one of the card
+    const xframe_t *last;   // last block of the card
+    const xframe_t *sent;   // last I-block of the reader
+    uint8_t naks;           // R(NAK) without an answer, in a row
 } card_t;
 
 static void card_reset(card_t *c) {
     memset(c, 0, sizeof(*c));
-    c->num_pcd = -1;
     c->fsc = 32;
     c->fsd = 256;
     c->fwt = 65536;
     c->tr2 = 1792;
     c->wtx = 1;
+    c->first = true;
+    c->num_card = 1;
 }
 
-static void check_reader(result_t *r, card_t *c, const xframe_t *fr, size_t i) {
-    const xframe_t *x = &fr[i];
+static bool is_iblock(uint8_t pcb) {
+    return (pcb & 0xE2) == 0x02;
+}
+
+static bool is_rblock(uint8_t pcb) {
+    return (pcb & 0xE6) == 0xA2;
+}
+
+static bool is_ack(uint8_t pcb) {
+    return (pcb & 0xF6) == 0xA2;
+}
+
+static bool is_nak(uint8_t pcb) {
+    return (pcb & 0xF6) == 0xB2;
+}
+
+static bool is_deselect(uint8_t pcb) {
+    return (pcb & 0xF7) == 0xC2;
+}
+
+static bool is_wtx(uint8_t pcb) {
+    return (pcb & 0xF7) == 0xF2;
+}
+
+// bytes of the information field
+static uint16_t inf_len(const xframe_t *x) {
+    const uint8_t pcb = x->data[0];
+    const uint16_t used = 3 + ((pcb & 0x08) ? 1 : 0) + ((is_iblock(pcb) && (pcb & 0x04)) ? 1 : 0);
+    return (x->len > used) ? x->len - used : 0;
+}
+
+static bool same_frame(const xframe_t *a, const xframe_t *b) {
+    return a && b && a->len == b->len && memcmp(a->data, b->data, a->len) == 0;
+}
+
+// the end of the last modulation of a card (type A), the start of its EOF (type B). The trace
+// has a type A frame end after its end of communication, a type B one after EOF
+static uint64_t card_end(const card_t *c, const xframe_t *x) {
+    uint32_t tail = 0;
+    if (x->type_b) {
+        tail = 1280 >> c->rate_picc;
+    } else if (c->rate_picc == 0) {
+        tail = last_bit(x) ? 128 : 64;
+    }
+    return x->end / 4 - tail;
+}
+
+static uint32_t cycles(uint64_t from, uint64_t to) {
+    return (to > from) ? (uint32_t)MIN(to - from, 0xFFFFFFFFULL) : 0;
+}
+
+// The trace holds 65534 cycles at most as the duration of a frame, 56 bytes at 106 kbit/s. Type A has
+// no gaps, so the end follows from the length: of the last pause (reader) or as the sniffer logs it
+// (card). With type B it is not known, there can be an EGT after each character
+static void fix_end(const card_t *c, xframe_t *x) {
+    const uint8_t rate = x->response ? c->rate_picc : c->rate_pcd;
+    if (x->long_frame == false) {
+        return;
+    }
+    uint32_t len;
+    if (x->type_b) {
+        len = ((x->len * 10U + 22) * 128) >> rate;
+    } else if (x->response) {
+        len = rate ? 512 + ((x->len * 9U + 1) * 128 >> rate) : x->len * 9U * 128 + 192;
+    } else {
+        len = ((x->len * 9U + 1) * 128 >> rate) + (last_bit(x) ? 36 - 64 : 36);
+    }
+    x->end = x->start + (uint64_t)len * 4;
+}
+
+static bool end_unknown(const xframe_t *x) {
+    return x && x->long_frame && x->type_b;
+}
+
+// Type B: SOF, characters of 10 etu and the EGT after them, EOF. Only the sum is in the trace
+static void check_length(result_t *r, const card_t *c, const xframe_t *x, size_t i) {
+    const uint8_t rate = x->response ? c->rate_picc : c->rate_pcd;
+    const uint32_t len = (x->end - x->start) / 4;
+    if (x->type_b == false || x->long_frame) {
+        return;
+    }
+    const uint32_t etu = 128 >> rate;
+    // SOF 12 to 14 etu, EOF 10 to 11 (a card's is not measured, the trace has 10)
+    const uint32_t tol = rate ? TOL_HBR : 96;
+    const uint32_t min = (12 + 10 * x->len + 10) * etu;
+    const uint32_t max_iso = (14 + 10 * x->len + (x->response ? 10 : 11)) * etu + x->len * (x->response ? 258 : 773);
+    const uint32_t max_emv = (14 + 10 * x->len + (x->response ? 10 : 11)) * etu + x->len * (x->response ? 272 : 752);
+    uint8_t bad = (len + tol < min || len > max_iso + tol) ? STD_ISO : 0;
+    bad |= (len + tol < min || len > max_emv + tol) ? STD_EMV : 0;
+    char s[120];
+    snprintf(s, sizeof(s), "%u cycles for %u bytes, %u to %u", len, x->len, min, (bad & STD_ISO) ? max_iso : max_emv);
+    check(r, R_LENGTH, STD_BOTH, bad, i, x, s);
+}
+
+// The order of the activation, before the stage changes
+static void check_order(result_t *r, card_t *c, const xframe_t *x, const xframe_t *q, bool answered, size_t i) {
+    const char *what = NULL;
+
+    if (is(x, "ANTICOLLISION command") || is(x, "SELECT")) {
+        const uint8_t level = (x->data[0] == 0x93) ? 1 : (x->data[0] == 0x95) ? 2 : 3;
+        const uint8_t next = c->more_uid ? c->level + 1 : MAX(1, c->level);
+        if (c->stage != ST_READY_A && c->stage != ST_UID) {
+            what = "no ATQA before it";
+        } else if (level != next && level != c->level) {
+            what = "cascade level out of order";
+        } else if (is(x, "SELECT") && c->have_uid == false) {
+            // allowed for a UID known from before
+            what = NULL;
+        }
+        c->level = level;
+        c->more_uid = false;
+    } else if (is(x, "RATS")) {
+        what = (c->stage == ST_ACTIVE_A) ? NULL : (c->stage == ST_UID) ? "RATS before the UID is complete" : "RATS without a selected card";
+    } else if (is(x, "ATTRIB")) {
+        what = (c->stage == ST_READY_B) ? NULL : "ATTRIB without an ATQB";
+    } else if (is(x, "HLTA")) {
+        what = (c->stage == ST_PROTOCOL) ? "HLTA to a card in the block protocol, S(DESELECT) or a field reset ends it" : NULL;
+        if (q && is_poll(q) && answered) {
+            r->halt_poll++;
+        }
+    } else if (is_iblock(x->data[0]) && x->len > 2 && x->name[0] == 'I') {
+        what = (c->stage == ST_PROTOCOL) ? NULL : (c->stage == ST_HALTED) ? "a block to a halted card" : "a block before the activation";
+        if (c->stage != ST_PROTOCOL && x->type_b == false && c->stage != ST_HALTED) {
+            // commands of cards without ISO14443-4 can look like it
+            return;
+        }
+    } else {
+        return;
+    }
+    check(r, R_SEQ, STD_BOTH, what ? STD_BOTH : 0, i, x, what ? what : "");
+}
+
+// q: the reader frame before, a: the card's answer to it or NULL, noise: fragments came instead
+static void check_reader(result_t *r, card_t *c, const xframe_t *x, const xframe_t *q, const xframe_t *a, bool a_broken, bool noise, size_t i) {
     const uint8_t *d = x->data;
     char s[120];
+    const uint32_t tol = (c->rate_picc || c->rate_pcd) ? TOL_HBR : x->type_b ? TOL_B : TOL_A;
 
     if (is_poll(x)) {
         const bool b = x->type_b;
         check(r, R_POLL_CMD, STD_EMV, (is(x, "WUPA") || is(x, "WUPB")) ? 0 : STD_EMV, i, x, "REQA / REQB instead");
+        r->polls_a += (b == false);
+        r->polls_b += b;
 
-        // the reader frame before, and whether it was answered
-        if (i) {
-            const xframe_t *p = &fr[i - 1];
-            const uint32_t gap = (x->start > p->end) ? (x->start - p->end) / 4 : 0;
-            const bool again = (p->response == false) && strcmp(p->name, x->name) == 0;
+        if (q) {
+            const uint32_t gap = cycles(MAX(q->end, a ? a->end : 0) / 4, x->start / 4);
+            const bool again = (a == NULL) && strcmp(q->name, x->name) == 0;
             // ISO/IEC 14443-3: 7000/fc from start to start of two REQA / WUPA
-            const uint32_t between = (x->start - p->start) / 4;
+            const uint32_t between = cycles(q->start / 4, x->start / 4);
             const bool iso = again && b == false;
-            // EMV: tP of 5.1 ms unmodulated carrier, a retransmission after 3 ms
-            const uint32_t need = again ? US(3000) : US(5100);
+            // EMV: tP of 5.1 ms unmodulated carrier. Once more without an answer: 3 ms for type A, FWT(ATQB) for B
+            const uint32_t need = (again == false) ? US(5100) : b ? 7680 : US(3000);
             uint8_t bad = (iso && between + TOL_A < 7000) ? STD_ISO : 0;
             bad |= (gap + TOL_B < need) ? STD_EMV : 0;
             snprintf(s, sizeof(s), "%u cycles, %u needed", (bad & STD_EMV) ? gap : between, (bad & STD_EMV) ? need : 7000);
@@ -239,23 +433,15 @@ static void check_reader(result_t *r, card_t *c, const xframe_t *fr, size_t i) {
         card_reset(c);
     }
 
+    check_length(r, c, x, i);
     if (x->bits == 7) {
         return;
     }
+    check_order(r, c, x, q, a != NULL, i);
 
-    // the time since the card's last frame
-    if (i && fr[i - 1].response && is_poll(x) == false) {
-        const xframe_t *p = &fr[i - 1];
-        uint32_t end = 0;
-        // the trace has a type A frame end after its end of communication, a type B one after EOF
-        if (x->type_b) {
-            end = 1280 >> c->rate_picc;
-        } else if (c->rate_picc == 0) {
-            end = last_bit(p) ? 128 : 64;
-        }
-        const uint64_t from = p->end / 4 - end;
-        const uint32_t gap = (x->start / 4 > from) ? x->start / 4 - from : 0;
-        const uint32_t tol = (c->rate_picc || c->rate_pcd) ? TOL_HBR : x->type_b ? TOL_B : TOL_A;
+    // ---- the time since the card's last frame
+    if (a && end_unknown(a) == false && is_poll(x) == false) {
+        const uint32_t gap = cycles(card_end(c, a), x->start / 4);
         const uint32_t iso = x->type_b ? c->tr2 : 1172;
         uint8_t bad = (gap + tol < iso) ? STD_ISO : 0;
         bad |= (gap + tol < 6780) ? STD_EMV : 0;
@@ -263,10 +449,36 @@ static void check_reader(result_t *r, card_t *c, const xframe_t *fr, size_t i) {
         check(r, x->type_b ? R_FDT_B_PCD : R_FDT_A_PCD, STD_BOTH, bad, i, x, s);
 
         if (c->sfgt) {
-            snprintf(s, sizeof(s), "%u cycles, %u asked for", gap, c->sfgt);
-            check_both(r, R_SFGT, gap + tol >= c->sfgt, i, x, s);
+            bad = (gap + tol < c->sfgt) ? STD_ISO : 0;
+            bad |= (gap + tol < c->sfgt_emv) ? STD_EMV : 0;
+            snprintf(s, sizeof(s), "%u cycles, %u asked for", gap, (bad & STD_ISO) ? c->sfgt : c->sfgt_emv);
+            check(r, R_SFGT, STD_BOTH, bad, i, x, s);
             c->sfgt = 0;
         }
+    }
+
+    // ---- no answer: how long the reader waited. Before a poll the field may have been off, that
+    //      is not in the trace
+    const bool wait_known = q && end_unknown(q) == false && is_poll(q) == false && (c->stage == ST_PROTOCOL || is(q, "RATS") || is(q, "ATTRIB"));
+    if (wait_known && a == NULL && is_poll(x) == false && is(q, "HLTA") == false) {
+        const bool act = is(q, "RATS") || is(q, "PPS");
+        const uint32_t fwt = (act || is(q, "S(DESELECT)")) ? 65536 : c->fwt * c->wtx;
+        const uint32_t emv = act ? 71680 : fwt + 49152;
+        const uint32_t gap = cycles(q->end / 4, x->start / 4);
+        uint8_t bad = (gap + TOL_HBR < fwt) ? STD_ISO : 0;
+        bad |= (gap + TOL_HBR < emv) ? STD_EMV : 0;
+        snprintf(s, sizeof(s), "%u cycles, %u needed%s", gap, (bad & STD_ISO) ? fwt : emv, noise ? ", it reacted to noise of the card" : "");
+        check(r, R_TIMEOUT, STD_BOTH, bad, i, x, s);
+        // and not for ever: + 16.4 ms and 10 ms
+        const uint64_t late = (uint64_t)emv + US(26400);
+        if (bad == 0 && c->stage == ST_PROTOCOL) {
+            snprintf(s, sizeof(s), "%u cycles, %" PRIu64 " at most", gap, late);
+            check(r, R_TIMEOUT, STD_EMV, (gap > late + TOL_HBR) ? STD_EMV : 0, i, x, s);
+        }
+    } else if (wait_known && a_broken && c->stage == ST_PROTOCOL && is_rblock(d[0])) {
+        const uint32_t gap = cycles(card_end(c, a), x->start / 4);
+        snprintf(s, sizeof(s), "%u cycles after a broken answer, %u at most", gap, US(10000));
+        check(r, R_TIMEOUT, STD_EMV, (gap > US(10000) + TOL_HBR) ? STD_EMV : 0, i, x, s);
     }
 
     if (is(x, "REQB") || is(x, "WUPB")) {
@@ -342,14 +554,16 @@ static void check_reader(result_t *r, card_t *c, const xframe_t *fr, size_t i) {
     }
 }
 
-static void check_card(result_t *r, card_t *c, const xframe_t *fr, size_t i, bool broken) {
-    const xframe_t *x = &fr[i];
-    const xframe_t *q = &fr[i - 1];     // the reader's
+static void check_card(result_t *r, card_t *c, const xframe_t *x, const xframe_t *q, size_t i, bool broken) {
     const uint8_t *d = x->data;
     char s[120];
     const bool hbr = c->rate_pcd || c->rate_picc;
-    const uint32_t fdt = (x->start > q->end) ? (x->start - q->end) / 4 : 0;
+    const bool active = (c->stage == ST_PROTOCOL);
+    const uint32_t fdt = cycles(q->end / 4, x->start / 4);
 
+    if (broken == false) {
+        check_length(r, c, x, i);
+    }
     if (is(q, "HLTA")) {
         check_both(r, R_HALT, fdt > US(1000), i, x, "an answer within 1 ms, that means not halted");
         return;
@@ -357,8 +571,8 @@ static void check_card(result_t *r, card_t *c, const xframe_t *fr, size_t i, boo
 
     // ---- timing
     if (x->type_b) {
-        if (c->tr_reduced == false) {
-            uint32_t iso_max = is(x, "ATQB") ? 4096 + 3200 : 0;
+        if (c->tr_reduced == false && end_unknown(q) == false) {
+            const uint32_t iso_max = is(x, "ATQB") ? 4096 + 3200 : 0;
             const uint32_t tol = hbr ? TOL_HBR : TOL_B;
             const bool early = fdt + tol < 1024 + 1280, late = iso_max && fdt > iso_max + tol;
             snprintf(s, sizeof(s), "%u cycles, %s", fdt, early ? "2304 at least" : "7296 at most");
@@ -382,9 +596,11 @@ static void check_card(result_t *r, card_t *c, const xframe_t *fr, size_t i, boo
     }
 
     // waiting time: activation 65536, blocks FWT, times WTXM
-    if (c->active || is(x, "ATS") || is(x, "ATTRIB response")) {
+    if (end_unknown(q)) {
+        // no telling when the time began
+    } else if (active || is(x, "ATS") || is(x, "ATTRIB response")) {
         // S(DESELECT) has a waiting time of its own, as long as the activation's
-        const uint64_t lim = ((c->active || x->type_b) && is(q, "S(DESELECT)") == false) ? (uint64_t)c->fwt * c->wtx : 65536;
+        const uint64_t lim = ((active || x->type_b) && is(q, "S(DESELECT)") == false) ? (uint64_t)c->fwt * c->wtx : 65536;
         snprintf(s, sizeof(s), "%u cycles, %" PRIu64 " at most", fdt, lim);
         check_both(r, R_FWT, fdt <= lim + TOL_HBR, i, x, s);
     }
@@ -403,7 +619,14 @@ static void check_card(result_t *r, card_t *c, const xframe_t *fr, size_t i, boo
         }
         return;
     }
+    if (is(x, "ATQA")) {
+        c->stage = ST_READY_A;
+        return;
+    }
     if (is(x, "SAK") && x->len == 3) {
+        c->more_uid = (d[0] & 0x04) != 0;
+        c->stage = c->more_uid ? ST_UID : ST_ACTIVE_A;
+        c->have_uid = false;
         if ((d[0] & 0x04) == 0) {
             snprintf(s, sizeof(s), "SAK %02X, no ISO14443-4", d[0]);
             check(r, R_SAK, STD_EMV, (d[0] & 0x20) ? 0 : STD_EMV, i, x, s);
@@ -430,7 +653,11 @@ static void check_card(result_t *r, card_t *c, const xframe_t *fr, size_t i, boo
         c->ta = (ta & 0x08) ? 0 : ta;
         c->fwt = 4096U << ((fwi == 15) ? 4 : fwi);
         c->sfgt = (sfgi && sfgi != 15) ? 4096U << sfgi : 0;
-        c->active = true;
+        c->sfgt_emv = c->sfgt + (384U << sfgi);
+        c->stage = ST_PROTOCOL;
+        r->activations++;
+        snprintf(s, sizeof(s), "%u bytes, %u allowed", x->len, c->fsd);
+        check_both(r, R_SIZE, x->len <= c->fsd, i, x, s);
         c->pps_ok = true;
         return;
     }
@@ -451,9 +678,12 @@ static void check_card(result_t *r, card_t *c, const xframe_t *fr, size_t i, boo
         check(r, R_ATQB, STD_BOTH, bad, i, x, s);
         memcpy(c->atqb, d, sizeof(c->atqb));
         c->have_atqb = true;
+        c->stage = ST_READY_B;
         c->fsc = frame_size(fsci);
         c->fwt = 4096U << ((fwi == 15) ? 4 : fwi);
-        c->sfgt = 0;
+        // comes after the answer to ATTRIB
+        c->sfgt = (sfgi && sfgi != 15) ? 4096U << sfgi : 0;
+        c->sfgt_emv = c->sfgt + (384U << sfgi);
         c->tr2 = tr2[(prot >> 1) & 0x03];
         return;
     }
@@ -461,67 +691,299 @@ static void check_card(result_t *r, card_t *c, const xframe_t *fr, size_t i, boo
         check_both(r, R_ATTRIB_RESP, (d[0] & 0x0F) == c->cid, i, x, "another CID than in ATTRIB");
         c->rate_pcd = c->want_pcd;
         c->rate_picc = c->want_picc;
-        c->active = true;
+        c->stage = ST_PROTOCOL;
+        r->activations++;
         return;
     }
 }
 
-// ISO14443-4 blocks, both sides
-static void check_block(result_t *r, card_t *c, const xframe_t *x, const xframe_t *q, size_t i) {
+// ISO14443-4 blocks of the reader
+static void check_block_pcd(result_t *r, card_t *c, const xframe_t *x, const xframe_t *q, const xframe_t *a, bool a_broken, size_t i) {
+    const uint8_t pcb = x->data[0];
+    const uint8_t num = pcb & 1;
+    const bool ok = a && a_broken == false;     // the card answered
+    char s[120];
+
+    if (a_broken) {
+        c->last = NULL;     // what it was is not known
+    }
+
+    // a chain of the card goes on with R(ACK), S(WTX) comes in pairs
+    if (ok && is_wtx(a->data[0])) {
+        check_both(r, R_WTX, is_wtx(pcb), i, x, "the card's S(WTX) is not answered with one");
+    } else if (is_wtx(pcb)) {
+        check_both(r, R_WTX, false, i, x, "S(WTX) without a request of the card");
+    } else if (ok && c->chain_card && is_deselect(pcb) == false) {
+        check_both(r, R_CHAIN, is_ack(pcb), i, x, "the card's chain is not continued with R(ACK)");
+    }
+
+    if (is_iblock(pcb)) {
+        const bool again = same_frame(x, c->sent) && ok && is_ack(a->data[0]);
+        if (c->first) {
+            check_both(r, R_BLOCKNUM, num == 0, i, x, "the first I-block has number 1");
+        } else if (again == false) {
+            snprintf(s, sizeof(s), "I-block number %u, %u is next", num, c->num_pcd);
+            check_both(r, R_BLOCKNUM, num == c->num_pcd, i, x, s);
+        }
+        c->first = false;
+        c->num_pcd = num;
+        c->num_card = num;          // the card toggles with every I-block
+        c->sent = x;
+        c->chain_pcd = (pcb & 0x10) != 0;
+        c->chain_card = false;
+        c->expect = c->chain_pcd ? EX_ACK : EX_I;
+        c->wtx = 1;
+        r->chains[0] += c->chain_pcd;
+        if (c->chain_pcd) {
+            // EMV: every block but the last is full
+            const uint32_t full = MIN(c->fsc, 256);
+            snprintf(s, sizeof(s), "%u bytes, a chained block has %u", x->len, full);
+            check(r, R_CHAIN, STD_BOTH, (x->len < full) ? STD_EMV : 0, i, x, s);
+        }
+        if (inf_len(x) == 0 && c->chain_pcd == false && ok) {
+            r->presence_i++;
+        }
+        static const uint8_t ppse[] = {0x00, 0xA4, 0x04, 0x00, 0x0E, '2', 'P', 'A', 'Y', '.', 'S', 'Y', 'S', '.', 'D', 'D', 'F', '0', '1'};
+        const uint8_t skip = x->len - 2 - inf_len(x);
+        if (inf_len(x) >= sizeof(ppse) && memcmp(x->data + skip, ppse, sizeof(ppse)) == 0) {
+            r->ppse++;
+        }
+        c->naks = 0;
+    } else if (is_ack(pcb)) {
+        if (num != c->num_card) {
+            check_both(r, R_CHAIN, c->chain_card, i, x, "R(ACK) without a chain of the card");
+            snprintf(s, sizeof(s), "R(ACK) number %u, %u is next", num, c->num_pcd);
+            check_both(r, R_BLOCKNUM, num == c->num_pcd, i, x, s);
+            c->num_card = num;
+            c->expect = EX_I;
+        } else {
+            check_both(r, R_CHAIN, ok == false, i, x, "asks for a block again that came through");
+            c->expect = (a == NULL) ? EX_ANY : EX_REPEAT;
+        }
+        c->wtx = 1;
+        c->naks = 0;
+    } else if (is_nak(pcb)) {
+        // the reader's number in both cases. A presence check after an answer, else for a repetition
+        snprintf(s, sizeof(s), "R(NAK) number %u, the reader is at %u", num, c->num_pcd);
+        check_both(r, R_PRESENCE, num == c->num_pcd, i, x, s);
+        check_both(r, R_CHAIN, c->chain_card == false, i, x, "R(NAK) in a chain of the card, R(ACK) is due");
+        const bool nak_before = q && is_nak(q->data[0]);
+        if (ok) {
+            const uint32_t gap = cycles(a->end / 4, x->start / 4);
+            snprintf(s, sizeof(s), "%u cycles before it, %u needed", gap, US(5100));
+            check(r, R_PRESENCE, end_unknown(a) ? 0 : STD_EMV, (gap + TOL_B < US(5100)) ? STD_EMV : 0, i, x, s);
+            r->presence++;
+            c->naks = 0;
+            c->expect = (num != c->num_card) ? EX_ACK : EX_REPEAT;
+        } else {
+            c->expect = (a == NULL) ? EX_ANY : EX_REPEAT;
+        }
+        c->naks = (nak_before && ok == false) ? c->naks + 1 : 1;
+        check(r, R_TIMEOUT, STD_EMV, (c->naks > 3) ? STD_EMV : 0, i, x, "more than three R(NAK) without an answer");
+        c->wtx = 1;
+    } else if (is_deselect(pcb)) {
+        check(r, R_DESELECT, STD_BOTH, STD_EMV, i, x, "EMV readers end with a field reset, not with it");
+        r->deselects++;
+        c->expect = EX_DESELECT;
+        c->wtx = 1;
+    } else if (is_wtx(pcb) && inf_len(x) == 1) {
+        const uint8_t b = x->data[x->len - 3];
+        snprintf(s, sizeof(s), "WTXM %u, the card asked for %u", b & 0x3F, c->wtxm);
+        check_both(r, R_WTX, (b & 0x3F) == c->wtxm, i, x, s);
+        check_both(r, R_WTX, (b & 0xC0) == 0, i, x, "power level bits set in the answer");
+        // FWT x WTXM, limited to the largest FWT. For the next answer only
+        const uint32_t top = (4096U << 14) / c->fwt;
+        c->wtx = MIN(MAX(1, b & 0x3F), MAX(1, top));
+    }
+}
+
+// and of the card
+static void check_block_card(result_t *r, card_t *c, const xframe_t *x, const xframe_t *q, size_t i) {
+    const uint8_t pcb = x->data[0];
+    const uint8_t num = pcb & 1;
+    char s[120];
+
+    if (is_wtx(pcb)) {
+        r->wtx++;
+        r->wtx_row = is_wtx(q->data[0]) ? r->wtx_row + 1 : 1;
+        r->wtx_max = MAX(r->wtx_max, r->wtx_row);
+        const bool repeat = (c->expect == EX_REPEAT) && same_frame(x, c->last) == false;
+        check_both(r, R_WTX, repeat == false, i, x, "S(WTX) instead of a repeated block");
+        check_both(r, R_WTX, c->expect != EX_DESELECT, i, x, "S(WTX) in answer to S(DESELECT)");
+        snprintf(s, sizeof(s), "%u bytes of INF, 1 needed", inf_len(x));
+        check_both(r, R_WTX, inf_len(x) == 1, i, x, s);
+        if (inf_len(x) == 1) {
+            c->wtxm = x->data[x->len - 3] & 0x3F;
+            const uint64_t temp = (uint64_t)c->fwt * c->wtxm;
+            uint8_t bad = (c->wtxm < 1 || c->wtxm > 59) ? STD_BOTH : 0;
+            bad |= (temp > (4096U << 7)) ? STD_EMV : 0;
+            snprintf(s, sizeof(s), "WTXM %u, 1 to 59 allowed, %" PRIu64 " cycles%s", c->wtxm, temp, (bad == STD_EMV) ? ", EMV cards 524288 at most" : "");
+            check(r, R_WTX, STD_BOTH, bad, i, x, s);
+        }
+        c->last = x;
+        return;         // what is due stays due
+    }
+
+    if (c->expect == EX_DESELECT) {
+        check_both(r, R_DESELECT, is_deselect(pcb), i, x, "another answer than S(DESELECT)");
+        if (is_deselect(pcb)) {
+            check_both(r, R_DESELECT, (pcb & 0x08) == (q->data[0] & 0x08), i, x, "CID not as in the request");
+            c->stage = ST_HALTED;
+        }
+        return;
+    }
+    if (is_deselect(pcb)) {
+        check_both(r, R_DESELECT, false, i, x, "S(DESELECT) without a request");
+        return;
+    }
+    check_both(r, R_PRESENCE, is_nak(pcb) == false, i, x, "a card never sends R(NAK)");
+
+    const bool to_nak = is_nak(q->data[0]);
+    if (c->expect == EX_REPEAT && c->last) {
+        check_both(r, R_CHAIN, same_frame(x, c->last), i, x, "not the last block again");
+    } else if (c->expect == EX_ACK) {
+        const char *w = to_nak ? "the presence check is not answered with R(ACK)" : "a chained block is not answered with R(ACK)";
+        check_both(r, to_nak ? R_PRESENCE : R_CHAIN, is_ack(pcb), i, x, w);
+    } else if (c->expect == EX_I) {
+        check_both(r, R_CHAIN, is_iblock(pcb), i, x, "R(ACK) where an I-block is due");
+    }
+
+    if (is_iblock(pcb) || is_ack(pcb)) {
+        // a presence check is answered with the number of the last block, that is the other one
+        if (c->expect == EX_ANY) {
+            // the reader's block may not have come through, both numbers are possible
+            c->num_card = num;
+        } else {
+            snprintf(s, sizeof(s), "number %u, the card is at %u", num, c->num_card);
+            check_both(r, to_nak ? R_PRESENCE : R_BLOCKNUM, num == c->num_card, i, x, s);
+        }
+        if (num == c->num_pcd) {
+            c->num_pcd ^= 1;
+        }
+    }
+    if (is_iblock(pcb)) {
+        c->chain_card = (pcb & 0x10) != 0;
+        r->chains[1] += c->chain_card;
+        if (c->chain_card) {
+            check(r, R_CHAIN, STD_EMV, (inf_len(x) == 0) ? STD_EMV : 0, i, x, "a chained block without data");
+        }
+    }
+    c->last = x;
+    c->expect = EX_ANY;
+}
+
+// what is the same for both sides
+static void check_block(result_t *r, const card_t *c, const xframe_t *x, size_t i) {
     const uint8_t pcb = x->data[0];
     const uint32_t room = x->response ? c->fsd : c->fsc;
     char s[120];
 
-    if (x->len < 3) {
-        return;
-    }
-
-    const bool iblock = (pcb & 0xE2) == 0x02;
-    const bool rblock = (pcb & 0xE6) == 0xA2;
-    const bool sdes = (pcb & 0xF7) == 0xC2;
-    const bool swtx = (pcb & 0xF7) == 0xF2;
+    const bool known = is_iblock(pcb) || is_rblock(pcb) || is_deselect(pcb) || is_wtx(pcb);
     snprintf(s, sizeof(s), "PCB %02X", pcb);
-    check_both(r, R_PCB, iblock || rblock || sdes || swtx || (pcb & 0xF7) == 0xF0, i, x, s);
+    check_both(r, R_PCB, known || (pcb & 0xF7) == 0xF0, i, x, s);
 
-    // EMV readers use neither CID nor NAD
-    if ((iblock || rblock || sdes || swtx) && x->response == false) {
+    if (known) {
         snprintf(s, sizeof(s), "PCB %02X, CID or NAD used", pcb);
-        check(r, R_PCB, STD_EMV, ((pcb & 0x08) || (iblock && (pcb & 0x04))) ? STD_EMV : 0, i, x, s);
+        const bool addr = (pcb & 0x08) || (is_iblock(pcb) && (pcb & 0x04));
+        if (x->response == false) {
+            // EMV readers use neither
+            check(r, R_PCB, STD_EMV, addr ? STD_EMV : 0, i, x, s);
+        }
+        if (pcb & 0x08) {
+            snprintf(s, sizeof(s), "CID %u, assigned is %u", x->data[1] & 0x0F, c->cid);
+            check_both(r, R_PCB, (x->data[1] & 0x0F) == c->cid, i, x, s);
+        }
+        if (is_rblock(pcb)) {
+            check_both(r, R_PCB, inf_len(x) == 0, i, x, "an R-block with data");
+        }
     }
 
     snprintf(s, sizeof(s), "%u bytes, %u allowed", x->len, room);
     check_both(r, R_SIZE, x->len <= room, i, x, s);
+}
 
-    if (swtx && x->len >= 4) {
-        const uint8_t wtxm = x->data[(pcb & 0x08) ? 2 : 1] & 0x3F;
-        if (x->response) {
-            snprintf(s, sizeof(s), "WTXM %u, 1 to 59 allowed", wtxm);
-            check_both(r, R_WTX, wtxm >= 1 && wtxm <= 59, i, x, s);
-            c->wtxm = wtxm;
-        } else {
-            snprintf(s, sizeof(s), "WTXM %u, the card asked for %u", wtxm, c->wtxm);
-            check_both(r, R_WTX, wtxm == c->wtxm, i, x, s);
-            c->wtx = MAX(1, wtxm);
+// A fragment of a card came before this answer: the time in between
+static void check_quiet(result_t *r, const card_t *c, const xframe_t *x, const xframe_t *q, uint64_t noise_end, size_t i) {
+    const uint32_t fdt = cycles(q->end / 4, x->start / 4);
+    const uint32_t quiet = cycles(noise_end, x->start / 4);
+    uint32_t need, is_quiet = quiet;
+    if (x->type_b) {
+        // counts to the start of TR1, which is 1264 at least and not in the trace. A longer one
+        // makes it worse for the card, so this is the best case
+        const uint32_t tr0 = (fdt > 1264) ? fdt - 1264 : 0;
+        is_quiet = (quiet > 1264) ? quiet - 1264 : 0;
+        need = MIN((tr0 > 1008) ? tr0 - 1008 : 0, 1408);
+    } else {
+        const uint32_t min = 9 * 128 + (last_bit(q) ? 84 : 20);
+        need = MIN((fdt + 128 > min) ? fdt + 128 - min : 0, 1408);
+    }
+    char s[120];
+    snprintf(s, sizeof(s), "%u cycles, %u needed", is_quiet, need);
+    check(r, R_EMD, STD_EMV, (is_quiet + (c->rate_picc ? TOL_HBR : TOL_B) < need) ? STD_EMV : 0, i, x, s);
+    r->emd_quiet = MIN(r->emd_quiet, is_quiet);
+}
+
+// Does it look like an EMV reader or card? Whatever breaks a rule of EMV and none of ISO/IEC 14443 speaks against it
+static void profile(const result_t *r) {
+    char why[2][400] = {{0}, {0}};
+    uint32_t emv_only[2] = {0}, both[2] = {0};
+    for (uint8_t i = 0; i < R_COUNT; i++) {
+        if (i == R_CRC || i == R_PARITY) {
+            continue;
+        }
+        for (uint8_t k = 0; k < 2; k++) {
+            both[k] += (r->by[i][0][k] != 0);
+            if (r->by[i][1][k] > r->by[i][0][k]) {
+                emv_only[k]++;
+                const size_t n = strlen(why[k]);
+                snprintf(why[k] + n, sizeof(why[k]) - n, "%s%s", n ? ", " : "", rules[i].name);
+            }
+        }
+    }
+    char signs[300] = {0};
+    uint8_t count = 0;
+    const struct {
+        bool seen;
+        const char *name;
+    } emv[] = {
+        {r->polls_a && r->polls_b, "polls for A and B"},
+        {r->halt_poll != 0, "HLTA after the ATQA while polling"},
+        {r->ppse != 0, "selects 2PAY.SYS.DDF01"},
+        {r->presence && r->presence_i == 0, "presence check with R(NAK)"},
+    };
+    for (size_t i = 0; i < ARRAYLEN(emv); i++) {
+        if (emv[i].seen) {
+            const size_t n = strlen(signs);
+            snprintf(signs + n, sizeof(signs) - n, "%s%s", n ? ", " : "", emv[i].name);
+            count++;
         }
     }
 
-    // the reader starts with 0 and toggles after an I-block or R(ACK) with its number,
-    // the card answers with the number it got
-    if (x->response == false && iblock) {
-        if (c->num_pcd < 0) {
-            check_both(r, R_BLOCKNUM, (pcb & 1) == 0, i, x, "the first I-block has number 1");
-        }
-        c->num_pcd = pcb & 1;
-    } else if (x->response == false && rblock) {
-        // R(ACK) in the card's chain carries the next number, R(NAK) the current
-        if ((pcb & 0x10) == 0) {
-            c->num_pcd = pcb & 1;
-        }
-    } else if (x->response && (iblock || (rblock && (pcb & 0x10) == 0)) && c->num_pcd >= 0 && q) {
-        const bool to_nak = (q->data[0] & 0xF6) == 0xB2;
-        if (to_nak == false) {
-            snprintf(s, sizeof(s), "number %u in answer to %d", pcb & 1, c->num_pcd);
-            check_both(r, R_BLOCKNUM, (pcb & 1) == c->num_pcd, i, x, s);
+    PrintAndLogEx(INFO, "------------- " _CYAN_("ISO or EMV") " -------------");
+    if (r->polls_a + r->polls_b == 0) {
+        PrintAndLogEx(INFO, "Reader  no polling command in the trace, can't tell");
+    } else if (emv_only[0] == 0 && count >= 2) {
+        PrintAndLogEx(SUCCESS, "Reader  " _GREEN_("EMV") ", nothing speaks against it");
+    } else if (emv_only[0] == 0) {
+        PrintAndLogEx(INFO, "Reader  " _YELLOW_("could be either") ", nothing breaks EMV but little is typical for it");
+    } else if (r->halt_poll || r->ppse) {
+        PrintAndLogEx(INFO, "Reader  " _YELLOW_("polls like EMV but departs from it") ": %s", why[0]);
+    } else {
+        PrintAndLogEx(INFO, "Reader  " _YELLOW_("ISO/IEC 14443, not EMV") ": %s", why[0]);
+    }
+    if (count) {
+        PrintAndLogEx(INFO, "        typical for EMV: %s", signs);
+    }
+    if (r->activations == 0) {
+        PrintAndLogEx(INFO, "Card    not activated for ISO14443-4, can't tell");
+    } else if (emv_only[1] == 0) {
+        PrintAndLogEx(SUCCESS, "Card    " _GREEN_("fits EMV"));
+    } else {
+        PrintAndLogEx(INFO, "Card    " _YELLOW_("ISO/IEC 14443, not EMV") ": %s", why[1]);
+    }
+    for (uint8_t k = 0; k < 2; k++) {
+        if (both[k]) {
+            PrintAndLogEx(INFO, "        the %s also breaks %u rules of ISO/IEC 14443", k ? "card" : "reader", both[k]);
         }
     }
 }
@@ -531,7 +993,7 @@ static const char *verdict(const result_t *r, uint8_t rule, uint8_t std, char *o
     if (ref == NULL) {
         snprintf(out, n, "%-13s", "no rule");
     } else if (r->checked[rule][std] == 0) {
-        snprintf(out, n, "%-13s", "not seen");
+        snprintf(out, n, "%-13s", (rule == R_EMD && std == 0) ? "not judged" : "not seen");
     } else if (r->failed[rule][std]) {
         char t[40];
         snprintf(t, sizeof(t), "%u of %u bad", r->failed[rule][std], r->checked[rule][std]);
@@ -574,37 +1036,79 @@ int trace_check(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, cons
 
     card_t c;
     card_reset(&c);
+    r.emd_quiet = 0xFFFFFFFF;
+    const xframe_t *q = NULL;       // last reader frame
+    const xframe_t *ans = NULL;     // the answer to it
+    bool ans_broken = false;
+    bool noise = false;             // fragments of a card since then
+    uint64_t noise_end = 0;
+
     for (size_t i = 0; i < n; i++) {
         const xframe_t *x = &fr[i];
-        bool broken = false;
+        fix_end(&c, &fr[i]);
 
         // a 4 bit ACK / NAK, short frames and the ones of the anticollision loop have no CRC
         const bool no_crc = x->bits == 7 || is(x, "ATQA") || is(x, "ANTICOLLISION command") || is(x, "ANTICOLLISION response") || (x->response && x->len == 1);
-        if (no_crc == false) {
-            const bool ok = crc_ok(x);
-            check_both(&r, R_CRC, ok, i, x, "wrong, a transmission or a sniffing error");
-            broken |= (ok == false);
+        const bool bad_crc = (no_crc == false) && (crc_ok(x) == false);
+        uint16_t bad_parity = 0;
+        const bool has_parity = x->type_b == false && x->bits == 0 && x->len > 1;
+        for (uint16_t k = 0; has_parity && k < x->len; k++) {
+            bad_parity += (((x->parity[k >> 3] >> (7 - (k & 7))) & 1) != oddparity8(x->data[k]));
         }
-        if (x->type_b == false && x->bits == 0 && x->len > 1) {
-            uint16_t bad = 0;
-            for (uint16_t k = 0; k < x->len; k++) {
-                bad += (((x->parity[k >> 3] >> (7 - (k & 7))) & 1) != oddparity8(x->data[k]));
+        const bool broken = bad_crc || bad_parity;
+
+        // Less than 4 bytes with an error, not in the anticollision: that is noise a reader has to ignore
+        const bool init = q && ((is_poll(q) && q->type_b == false) || is(q, "ANTICOLLISION command") || is(q, "SELECT"));
+        if (x->response && q && init == false && q->type_b == x->type_b && ans == NULL && x->len < 4 && (broken || x->len < 3)
+                && (c.stage == ST_PROTOCOL || is(q, "RATS") || is(q, "ATTRIB") || is_poll(q))) {
+            r.emd++;
+            noise = true;
+            noise_end = x->end / 4 - ((x->type_b || c.rate_picc) ? 0 : 64);
+            if (verbose) {
+                PrintAndLogEx(INFO, "  %5zu | %12" PRIu64 " |           | noise of the card (EMD), %u bytes", i + 1, x->start / 4, x->len);
             }
-            check_both(&r, R_PARITY, bad == 0, i, x, "wrong, a collision, a transmission or a sniffing error");
-            broken |= (bad != 0);
+            continue;
         }
 
-        const xframe_t *q = (i && fr[i - 1].response == false && fr[i - 1].type_b == x->type_b) ? &fr[i - 1] : NULL;
-        const bool blocks = c.active;
-        if (x->response) {
-            if (q) {
-                check_card(&r, &c, fr, i, broken);
-            }
-        } else if (broken == false) {
-            check_reader(&r, &c, fr, i);
+        if (no_crc == false) {
+            check_both(&r, R_CRC, bad_crc == false, i, x, "wrong, a transmission or a sniffing error");
         }
-        if (blocks && c.active && broken == false && is(x, "PPS") == false && is(x, "PPS response") == false && is(x, "ATTRIB") == false) {
-            check_block(&r, &c, x, q, i);
+        if (has_parity) {
+            check_both(&r, R_PARITY, bad_parity == 0, i, x, "wrong, a collision, a transmission or a sniffing error");
+        }
+
+        const bool blocks = (c.stage == ST_PROTOCOL) && broken == false && x->len > 2 && strncmp(x->name, "PPS", 3) != 0 && is(x, "ATTRIB") == false && is(x, "HLTA") == false;
+        if (x->response) {
+            if (q == NULL || q->type_b != x->type_b) {
+                continue;
+            }
+            if (ans) {
+                check_both(&r, R_SEQ, false, i, x, "a second answer to the same command");
+                continue;
+            }
+            if (noise && end_unknown(q) == false) {
+                check_quiet(&r, &c, x, q, noise_end, i);
+            }
+            check_card(&r, &c, x, q, i, broken);
+            if (blocks) {
+                check_block(&r, &c, x, i);
+                check_block_card(&r, &c, x, q, i);
+            }
+            ans = x;
+            ans_broken = broken;
+        } else if (broken == false) {
+            if (is_poll(x)) {
+                r.wtx_row = 0;
+            }
+            check_reader(&r, &c, x, q, ans, ans_broken, noise, i);
+            if (blocks && is_poll(x) == false) {
+                check_block(&r, &c, x, i);
+                check_block_pcd(&r, &c, x, q, ans, ans_broken, i);
+            }
+            q = x;
+            ans = NULL;
+            ans_broken = false;
+            noise = false;
         }
     }
     if (r.findings == 0) {
@@ -629,6 +1133,15 @@ int trace_check(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, cons
     PrintAndLogEx(NORMAL, "");
     for (uint8_t k = 0; k < 2; k++) {
         PrintAndLogEx(bad[k] ? WARNING : SUCCESS, "%-13s  %u of %u rules seen are violated", k ? "EMV L1 v4.0" : "ISO/IEC 14443", bad[k], seen[k]);
+    }
+    PrintAndLogEx(NORMAL, "");
+    profile(&r);
+    PrintAndLogEx(NORMAL, "");
+    PrintAndLogEx(INFO, "Seen    %u activations, chained blocks %u by the reader %u by the card, %u S(WTX) (%u in a row at most)",
+                  r.activations, r.chains[0], r.chains[1], r.wtx, r.wtx_max);
+    PrintAndLogEx(INFO, "        %u presence checks with R(NAK), %u with an empty I-block, %u S(DESELECT)", r.presence, r.presence_i, r.deselects);
+    if (r.emd) {
+        PrintAndLogEx(INFO, "        %u fragments of a card before its answer (EMD)", r.emd);
     }
     PrintAndLogEx(INFO, "Not in a trace: field strength, modulation index and pulse shapes, load modulation,");
     PrintAndLogEx(INFO, "carrier frequency, EGT, SOF and EOF lengths. This is no conformance test");

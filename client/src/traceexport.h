@@ -35,6 +35,7 @@ typedef struct {
     uint8_t bits;           // of a short frame, else 0
     bool type_b;
     bool response;
+    bool long_frame;        // the trace has no duration for it, the end is estimated for 106 kbit/s
     uint64_t start;         // in quarters of a carrier cycle
     uint64_t end;
     char name[32];

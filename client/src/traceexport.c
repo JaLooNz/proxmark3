@@ -277,12 +277,20 @@ int trace_parse_frames(const uint8_t *trace, uint32_t trace_len, uint8_t protoco
         uint32_t duration = hdr->duration;
         if (duration == 0xFFFF) {
             duration = type_b ? (x->len * 10U + 22) * 128 : (x->len * 9U + 1) * 128;
+            x->long_frame = true;
         }
         x->start = (wraps + hdr->timestamp) * 4;
         x->end = x->start + (uint64_t)duration * 4;
 
         snprintf(x->name, sizeof(x->name), "%s", frame_name(x, last_cmd));
-        snprintf(last_cmd, sizeof(last_cmd), "%s", x->response ? "" : x->name);
+        // a fragment of a card before its answer: the answer still belongs to the command
+        const bool fragment = x->response && x->len < 4 && (strcmp(last_cmd, "RATS") == 0 || strcmp(last_cmd, "PPS") == 0 || strcmp(last_cmd, "ATTRIB") == 0 || type_b)
+                              && (x->len < 3 || check_crc(type_b ? CRC_14443_B : CRC_14443_A, x->data, x->len) == false);
+        if (fragment) {
+            x->name[0] = 0;
+        } else {
+            snprintf(last_cmd, sizeof(last_cmd), "%s", x->response ? "" : x->name);
+        }
         n++;
     }
     *out = fr;
