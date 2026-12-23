@@ -103,6 +103,7 @@ typedef struct {
     uint8_t state;      // 0 before the SOF, 3 characters
     uint32_t first;     // the first bit of this character
     uint32_t start;     // that of the SOF
+    uint32_t last;      // the last bit
 } sniff14ab_card_b_t;
 
 // Type B reader at 106 kbit/s, 4 samples a bit
@@ -136,6 +137,7 @@ static struct {
     uint32_t lv_max;
     uint32_t rate_changes;      // asked for by a PPS or ATTRIB
     sniff14ab_card_b_t tx;       // type B card
+    uint32_t fragments;     // of cards, too short for a frame: noise before an answer (EMD)
     uint32_t frames_a;
     uint32_t frames_b;
     uint32_t switches;
@@ -196,6 +198,7 @@ static void sniff14ab_card_b_reset(sniff14ab_card_b_t *h) {
 // one bit that ended at t, true when a frame is complete
 static RAMFUNC bool sniff14ab_card_b_bit(sniff14ab_card_b_t *h, uint8_t bit, uint32_t t) {
     h->quiet = 0;
+    h->last = t;
     if (h->bits == 0) {
         h->first = t;
     }
@@ -391,18 +394,21 @@ static RAMFUNC bool sniff14ab_card_b(uint16_t w) {
     uint8_t q = w & 0x3F;
     uint8_t n = sniff14ab_bits(q);
     bool done = false;
+    bool cut = false;
     for (int i = n - 1; i >= 0 && done == false; i--) {
         done = sniff14ab_card_b_bit(&s_ab.tx, (q >> i) & 1, t + SNIFF14AB_WORD - i * SNIFF14AB_ETU);
     }
     if (n == 0 && (s_ab.tx.state || s_ab.tx.bits) && ++s_ab.tx.quiet == 14) {
         // the subcarrier went off without an EOF
         done = (s_ab.tx.state == 3 && s_ab.tx.len > 0);
+        cut = done;
         if (done == false) {
+            s_ab.fragments++;
             sniff14ab_card_b_reset(&s_ab.tx);
         }
     }
     if (done) {
-        res &= LogTrace(s_ab.tx.output, s_ab.tx.len, s_ab.tx.start - SNIFF14AB_ETU, t + SNIFF14AB_WORD, NULL, false);
+        res &= LogTrace(s_ab.tx.output, s_ab.tx.len, s_ab.tx.start - SNIFF14AB_ETU, cut ? s_ab.tx.last : t + SNIFF14AB_WORD, NULL, false);
         s_ab.frames_b++;
         sniff14ab_card_b_reset(&s_ab.tx);
     }
@@ -501,7 +507,9 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
             a->parity[a->len >> 3] = a->par << (8 - (a->len & 7));
         }
         // 1 .. 3 bits are noise, an ACK has 4
-        return a->len > 1 || a->rest > 3 || (a->len == 1 && a->rest == 0);
+        const bool frame = a->len > 1 || a->rest > 3 || (a->len == 1 && a->rest == 0);
+        s_ab.fragments += (frame == false);
+        return frame;
     }
 
     // both halves: two cards that differ here. A second card a third as strong still shows
@@ -777,6 +785,9 @@ int SniffIso14443ab(void) {
     }
     if (s_ab.rate_changes) {
         Dbprintf(_YELLOW_("  Higher bit rates asked for %u times, not followed"), s_ab.rate_changes);
+    }
+    if (s_ab.fragments) {
+        Dbprintf("  Card fragments......... %u ( noise before an answer, EMD )", s_ab.fragments);
     }
     Dbprintf("  Type switches.......... %u", s_ab.switches);
     Dbprintf("  Ignored reader frames.. %u", s_ab.ignored);

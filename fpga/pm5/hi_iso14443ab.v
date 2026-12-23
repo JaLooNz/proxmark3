@@ -451,17 +451,31 @@ end
 // during the EOF, the card demodulator would take it for an answer
 reg [10:0] b_quiet = 11'd1024;
 reg b_eof = 1'b0;
+// A low of 10 etu is a SOF or an EOF, in turns. After the EOF the edges are the card's: its noise
+// before the answer, the start of its subcarrier. In step again when the line stays high after such
+// a low, after a SOF the first start bit comes within 400 cycles. The reader waits 4096 cycles for an
+// answer at least, a low that looks like a SOF before that is the card's as well
+reg b_long = 1'b0, b_done = 1'b1;
+reg [12:0] b_wait = 13'd4096;       // cycles since the EOF
+wire b_was_long = b_quiet >= (11'd1216 >> (hbr ? rate_rdr : 2'd0));
 assign b_reader = (b_quiet[10:9] == 2'd0) | b_eof;
 always @(posedge clk)
 begin
     if (rd_b_s ^ rd_b_prev)
         b_quiet <= 11'd0;
-    else if (~b_quiet[10])
+    else if (~&b_quiet[10:8])
         b_quiet <= b_quiet + 1'b1;
+    if (rd_b_s & ~rd_b_prev)
+        b_long <= b_was_long;
+    if (rd_b_s & b_long & (b_quiet == 11'd480))
+        b_done <= 1'b1;
+    else if (rd_b_s & ~rd_b_prev & b_was_long)
+        b_done <= ~(b_done & b_wait[12]);
+    b_wait <= ~b_done ? 13'd0 : b_wait[12] ? b_wait : b_wait + 1'b1;
     if (rd_b_s | b_mute)
         b_eof <= 1'b0;
     else if (rd_b_prev)
-        b_eof <= ~b_quiet[10];
+        b_eof <= ~b_quiet[10] & ~b_done;
 end
 
 // Type B reader above 106 kbit/s: characters of 10 bits, each timed from its own falling edge.
