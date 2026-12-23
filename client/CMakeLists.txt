@@ -530,6 +530,7 @@ set (TARGET_SOURCES
         ${PM3_ROOT}/client/src/cmdscript.c
         ${PM3_ROOT}/client/src/cmdsmartcard.c
         ${PM3_ROOT}/client/src/cmdtrace.c
+        ${PM3_ROOT}/client/src/traceexport.c
         ${PM3_ROOT}/client/src/cmdusart.c
         ${PM3_ROOT}/client/src/cmdwiegand.c
         ${PM3_ROOT}/client/src/cmdws.c

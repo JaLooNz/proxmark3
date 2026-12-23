@@ -16,6 +16,7 @@
 // Trace commands
 //-----------------------------------------------------------------------------
 #include "cmdtrace.h"
+#include "traceexport.h"
 
 #include <ctype.h>
 
@@ -1655,6 +1656,89 @@ static int CmdTraceLoad(const char *Cmd) {
     return PM3_SUCCESS;
 }
 
+// -t of `trace export`
+static int trace_14443_type(const char *type, uint8_t *protocol) {
+    if (type[0] == 0 || strcmp(type, "14ab") == 0) {
+        *protocol = PROTO_14443AB;
+    } else if (strcmp(type, "14a") == 0) {
+        *protocol = ISO_14443A;
+    } else if (strcmp(type, "14b") == 0) {
+        *protocol = ISO_14443B;
+    } else {
+        PrintAndLogEx(FAILED, "Unknown protocol \"%s\"", type);
+        return PM3_EINVARG;
+    }
+    return PM3_SUCCESS;
+}
+
+// the trace of the device, or the one loaded
+static int trace_get(bool use_buffer) {
+    if ((use_buffer == false) && IfPm3Present()) {
+        int res = download_trace();
+        if (res != PM3_SUCCESS) {
+            return res;
+        }
+    }
+    if (gs_traceLen == 0 || gs_trace == NULL) {
+        PrintAndLogEx(WARNING, "trace is empty");
+        PrintAndLogEx(HINT, "Hint: Try `" _YELLOW_("trace load") "` to load a trace from file");
+        return PM3_ENODATA;
+    }
+    return PM3_SUCCESS;
+}
+
+static int CmdTraceExport(const char *Cmd) {
+
+    CLIParserContext *ctx;
+    CLIParserInit(&ctx, "trace export",
+                  "Export an ISO14443 trace to the file formats of contactless test tools\n"
+                  "  <fn>.csv               frame list\n"
+                  "  stat_<fn>.csv          APDU count and time spent per transaction\n"
+                  "  <fn>_FrameLayer.xml    frames with their times and delays\n"
+                  "  <fn>_HigherLayer.xml   APDUs, chained blocks put together\n"
+                  "All four are written unless some are picked",
+                  "trace export -t 14ab -f mytrace           -> download from device, write all four\n"
+                  "trace export -1 -t 14a -f mytrace --csv   -> use trace buffer, frame list only"
+                 );
+    void *argtable[] = {
+        arg_param_begin,
+        arg_lit0("1", "buffer", "use data from trace buffer"),
+        arg_str1("f", "file", "<fn>", "file name without extension"),
+        arg_str0("t", "type", "<14a|14b|14ab>", "protocol of the trace (def 14ab)"),
+        arg_lit0(NULL, "csv", "frame list"),
+        arg_lit0(NULL, "stat", "statistics"),
+        arg_lit0(NULL, "frame", "FrameLayer"),
+        arg_lit0(NULL, "higher", "HigherLayer"),
+        arg_param_end
+    };
+    CLIExecWithReturn(ctx, Cmd, argtable, false);
+
+    bool use_buffer = arg_get_lit(ctx, 1);
+    int fnlen = 0;
+    char filename[FILE_PATH_SIZE] = {0};
+    CLIParamStrToBuf(arg_get_str(ctx, 2), (uint8_t *)filename, FILE_PATH_SIZE, &fnlen);
+    int tlen = 0;
+    char type[10] = {0};
+    CLIParamStrToBuf(arg_get_str(ctx, 3), (uint8_t *)type, sizeof(type), &tlen);
+    str_lower(type);
+    uint8_t what = 0;
+    what |= arg_get_lit(ctx, 4) ? TRACE_EXPORT_CSV : 0;
+    what |= arg_get_lit(ctx, 5) ? TRACE_EXPORT_STAT : 0;
+    what |= arg_get_lit(ctx, 6) ? TRACE_EXPORT_FRAME : 0;
+    what |= arg_get_lit(ctx, 7) ? TRACE_EXPORT_HIGHER : 0;
+    CLIParserFree(ctx);
+
+    uint8_t protocol = 0;
+    int res = trace_14443_type(type, &protocol);
+    if (res == PM3_SUCCESS) {
+        res = trace_get(use_buffer);
+    }
+    if (res != PM3_SUCCESS) {
+        return res;
+    }
+    return trace_export(gs_trace, gs_traceLen, protocol, filename, what ? what : TRACE_EXPORT_ALL);
+}
+
 static int CmdTraceSave(const char *Cmd) {
 
     CLIParserContext *ctx;
@@ -2114,6 +2198,7 @@ int CmdTraceList(const char *Cmd) {
 static command_t CommandTable[] = {
     {"help",    CmdHelp,          AlwaysAvailable, "This help"},
     {"clear",   CmdTraceClear,    AlwaysAvailable, "Clear the client side trace buffer"},
+    {"export",  CmdTraceExport,   AlwaysAvailable, "Export ISO14443 trace to CSV and XML of test tools"},
     {"extract", CmdTraceExtract,  AlwaysAvailable, "Extract authentication challenges found in trace"},
     {"list",    CmdTraceList,     AlwaysAvailable, "List protocol data in trace buffer"},
     {"load",    CmdTraceLoad,     AlwaysAvailable, "Load trace from file"},

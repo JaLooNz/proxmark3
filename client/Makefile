@@ -875,6 +875,7 @@ SRCS =  mifare/aiddesfire.c \
         cmdscript.c \
         cmdsmartcard.c \
         cmdtrace.c \
+        traceexport.c \
         cmdusart.c \
         cmdwiegand.c \
         cmdws.c \
