@@ -96,6 +96,7 @@ for g in (300, 1200):
     add('Modulation index under spec', 'C', ['C11', 'C22'], MI=0.05, G=g)
 for e in (1, 2, 3, 4):
     add('Card noise before answer (EMD)', f'EM{e}', AB, EM=e)
+add('Higher rate refused', 'no answer', ['A22', 'A11', 'A33', 'B22', 'B11', 'B33'], NORATE=1)
 add('Mixed sessions A/B', 'ab', ['A00B00', 'B00A00', 'A22B00', 'B22A11'])
 add('Mixed sessions A/B/FeliCa', 'abc', ['A00C11B00C22', 'C22B11C12', 'B00C11A00C22B00', 'A33C22A00'])
 
@@ -128,8 +129,7 @@ def run(job):
         call('signal_gen', seed, ppm, c['mod'], c['noise'], plan)
         with open(os.path.join(d, 'expect.txt')) as f:
             sent = [x.strip() for x in f]
-        call('testbench', '1181' if HAS_FELICA else '1180')
-        got = collections.Counter(x.strip() for x in call('decoder').splitlines() if x[:1] in 'ABC-' and x[2:3] in 'RC')
+        got = collections.Counter(x.strip() for x in call('testbench', '1181' if HAS_FELICA else '1180').splitlines() if x[:1] in 'ABC-' and x[2:3] in 'RC')
     ok = 0
     for x in sent:
         if got[x] > 0:

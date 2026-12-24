@@ -33,6 +33,7 @@
 #include "fpga_apis.h"
 #include "fpga_loader.h"
 #include "iso14443a.h"
+#include "iso14443ab_miller.h"
 #include "pm5_sniff_hbr.h"
 #include "pm5_sniffimg.h"
 #include "protocols.h"
@@ -56,6 +57,11 @@
 // carrier cycles
 #define SNIFF14AB_WORD    64
 #define SNIFF14AB_ETU     128
+// the answer to a PPS or an ATTRIB is over by then, words after the command. The reader's next command is not there yet
+#define SNIFF14AB_NEGO_A  94
+#define SNIFF14AB_NEGO_B  195
+#define SNIFF14AB_ANSWER  17    // words after the reader, no card answers before
+#define SNIFF14AB_WEAK    5     // ADC steps, below them answers get lost
 #define SNIFF14AB_TAG_A_DELAY (3 + 14 + 8)  // as DELAY_TAG_AIR2ARM_AS_SNIFFER in iso14443a.c
 
 // Two or more type A cards answer bit for bit in step. Where they differ the bit is modulated
@@ -135,18 +141,25 @@ static struct {
     uint16_t first;
     int16_t nego;               // rates asked for: bits 3:2 reader, 1:0 card, -1 none
     uint8_t nego_id;            // PPSS or CID the card has to answer with
+    uint32_t nego_at;           // word they were asked for at
+    bool guess;                 // in use, but the card's answer did not come through and nothing proved them yet
+    uint32_t guesses;
+    uint32_t guess_wrong;
     bool nego_set;              // send them to the FPGA
     bool hbr_seen;              // the FPGA uses them
     uint8_t lv_n;               // level symbols to come
     uint8_t lv;
-    uint32_t lv_cnt[2];         // answers with a level, type A (above 106 kbit/s) and B
+    uint32_t lv_cnt[2];         // answers with a level, type A and B
     uint32_t lv_sum[2];
     uint32_t lv_min[2];
     uint32_t lv_max[2];
+    uint8_t idle;               // words since the reader sent
+    uint32_t waits;             // times a card could answer
+    uint32_t waits_pinned;      // and the ADC was at its rail
     uint32_t rate_changes;
     sniff14ab_hbr_b_t rx;       // type B reader
     sniff14ab_hbr_b_t tx;       // type B card
-    tMillerHbr mh;              // type A reader
+    miller_fast_t mh;           // type A reader
     tBpskHbr bh;                // type A card
     uint32_t fragments;     // of cards, too short for a frame: noise before an answer (EMD)
     uint32_t frames_a;
@@ -226,7 +239,7 @@ static void sniff14ab_hbr_b_reset(sniff14ab_hbr_b_t *h) {
 static void sniff14ab_hbr_reset(void) {
     sniff14ab_hbr_b_reset(&s_ab.rx);
     sniff14ab_hbr_b_reset(&s_ab.tx);
-    MillerHbrReset(&s_ab.mh);
+    MillerFastReset(&s_ab.mh);
     BpskHbrReset(&s_ab.bh);
 }
 
@@ -239,6 +252,7 @@ static void sniff14ab_rate_106(void) {
     s_ab.rate_rdr = 0;
     s_ab.hbr_seen = false;
     s_ab.nego = -1;
+    s_ab.guess = false;
     s_ab.nego_set = false;
 }
 
@@ -302,6 +316,7 @@ static void sniff14ab_select(uint8_t type) {
 // Watch for the bit rates being negotiated: a PPS (type A) or an ATTRIB (type B), and its answer
 static void sniff14ab_nego_reader(const uint8_t *d, uint16_t len, uint8_t type) {
     s_ab.nego = -1;
+    s_ab.nego_at = s_ab.words;
     if (type == SNIFF14AB_A) {
         // PPSS, PPS0 with PPS1 following, PPS1: DSI (card) and DRI (reader)
         if (len == 5 && (d[0] & 0xF0) == ISO14443A_CMD_PPS && d[1] == 0x11 && check_crc(CRC_14443_A, d, len)) {
@@ -313,6 +328,32 @@ static void sniff14ab_nego_reader(const uint8_t *d, uint16_t len, uint8_t type) 
         s_ab.nego = (((d[6] >> 4) & 0x03) << 2) | (d[6] >> 6);
         s_ab.nego_id = d[8] & 0x0F;
     }
+}
+
+static void sniff14ab_nego_use(bool guess) {
+    s_ab.rate_rdr = (s_ab.nego >> 2) & 0x03;
+    s_ab.rate_tag = s_ab.nego & 0x03;
+    s_ab.nego = -1;
+    s_ab.nego_set = true;
+    s_ab.hbr_seen = false;
+    s_ab.guess = guess;
+    s_ab.guesses += guess;
+    s_ab.rate_changes++;
+    sniff14ab_hbr_reset();
+    MillerFastSetRate(&s_ab.mh, s_ab.rate_rdr);
+}
+
+// A reader frame at 106 while a higher rate is set. If that was a guess and the frame is a good one, the card
+// refused the change: true, back to 106
+static bool sniff14ab_guess_wrong(const uint8_t *d, uint16_t len, uint8_t type) {
+    if (s_ab.guess == false || s_ab.rate_rdr == 0 || type != s_ab.type || len < 3 ||
+            check_crc((type == SNIFF14AB_A) ? CRC_14443_A : CRC_14443_B, d, len) == false) {
+        return false;
+    }
+    sniff14ab_rate_106();
+    s_ab.nego_set = true;
+    s_ab.guess_wrong++;
+    return true;
 }
 
 static void sniff14ab_nego_card(const uint8_t *d, uint16_t len, uint8_t type) {
@@ -327,15 +368,15 @@ static void sniff14ab_nego_card(const uint8_t *d, uint16_t len, uint8_t type) {
         ok = ((d[0] & 0x0F) == s_ab.nego_id);
     }
     if (ok && s_ab.nego) {
-        s_ab.rate_rdr = (s_ab.nego >> 2) & 0x03;
-        s_ab.rate_tag = s_ab.nego & 0x03;
-        s_ab.nego_set = true;
-        s_ab.hbr_seen = false;
-        s_ab.rate_changes++;
-        sniff14ab_hbr_reset();
-        MillerHbrSetRate(&s_ab.mh, s_ab.rate_rdr);
+        sniff14ab_nego_use(false);
     }
     s_ab.nego = -1;
+}
+
+static void sniff14ab_guess_right(const uint8_t *d, uint16_t len, CrcType_t crc) {
+    if (s_ab.guess && len > 2 && check_crc(crc, d, len)) {
+        s_ab.guess = false;
+    }
 }
 
 static void sniff14ab_ub_reset(void) {
@@ -455,6 +496,7 @@ static RAMFUNC bool sniff14ab_reader_b(uint8_t bit, uint32_t half) {
         sniff14ab_select(SNIFF14AB_B);
     }
 
+    sniff14ab_guess_wrong(u->output, u->len, SNIFF14AB_B);
     if (s_ab.type == SNIFF14AB_B && s_ab.tag_active == false && s_ab.rate_rdr == 0) {
         res = LogTrace(u->output, u->len, u->start * (SNIFF14AB_WORD / 2), t * (SNIFF14AB_WORD / 2), NULL, true);
         s_ab.frames_b++;
@@ -491,6 +533,7 @@ static RAMFUNC bool sniff14ab_word_hbr(uint16_t w2, bool type_b, uint8_t *tag) {
             }
             if (done) {
                 res &= LogTrace(s_ab.rx.output, s_ab.rx.len, s_ab.rx.start - etu_rdr, t + SNIFF14AB_WORD, NULL, true);
+                sniff14ab_guess_right(s_ab.rx.output, s_ab.rx.len, CRC_14443_B);
                 s_ab.frames_b++;
                 s_ab.tag_active = false;
                 sniff14ab_hbr_b_reset(&s_ab.rx);
@@ -530,23 +573,24 @@ static RAMFUNC bool sniff14ab_word_hbr(uint16_t w2, bool type_b, uint8_t *tag) {
 
         if (s_ab.tag_active) {
             // a card answers at 106, its subcarrier is no reader
-            MillerHbrReset(&s_ab.mh);
+            MillerFastReset(&s_ab.mh);
         } else if (s_ab.rate_rdr && s_ab.bh.state == 0) {
             bool done;
             if (slot8) {
-                done = MillerHbrDecode(&s_ab.mh, lv >> 4, t, 8);
+                done = MillerFastDecode(&s_ab.mh, lv >> 4, t, 8);
                 if (done == false) {
-                    done = MillerHbrDecode(&s_ab.mh, lv & 0x0F, t + 32, 8);
+                    done = MillerFastDecode(&s_ab.mh, lv & 0x0F, t + 32, 8);
                 }
             } else {
-                done = MillerHbrDecode(&s_ab.mh, lv & 0x0F, t, 16);
+                done = MillerFastDecode(&s_ab.mh, lv & 0x0F, t, 16);
             }
             if (done) {
                 uint32_t ls, le;
-                MillerHbrAirTimes(&s_ab.mh, s_ab.rate_rdr, &ls, &le);
+                MillerFastTimes(&s_ab.mh, &ls, &le);
+                sniff14ab_guess_right(s_ab.mh.output, s_ab.mh.len, CRC_14443_A);
                 res &= LogTrace(s_ab.mh.output, s_ab.mh.len, ls, le, s_ab.mh.parity, true);
                 s_ab.frames_a++;
-                MillerHbrReset(&s_ab.mh);
+                MillerFastReset(&s_ab.mh);
                 BpskHbrReset(&s_ab.bh);
                 Demod14aReset();
             }
@@ -554,7 +598,7 @@ static RAMFUNC bool sniff14ab_word_hbr(uint16_t w2, bool type_b, uint8_t *tag) {
 
         if (s_ab.rate_tag == 0) {
             *tag = w2 & 0x0F;
-        } else if (s_ab.mh.state == 0) {
+        } else if (s_ab.mh.active == false) {
             uint8_t q = w2 & 0x3F;
             int n = sniff14ab_bits(q);
             // the decoder takes up to two bits at a time, {valid, bit, valid, bit}
@@ -573,7 +617,7 @@ static RAMFUNC bool sniff14ab_word_hbr(uint16_t w2, bool type_b, uint8_t *tag) {
                     res &= LogTrace(s_ab.bh.output, s_ab.bh.len, ls, le, s_ab.bh.parity, false);
                     s_ab.frames_a++;
                     BpskHbrReset(&s_ab.bh);
-                    MillerHbrReset(&s_ab.mh);
+                    MillerFastReset(&s_ab.mh);
                 }
             } while (n > 0);
         }
@@ -719,25 +763,52 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
     return false;
 }
 
-// The amplitude of a card's answer, two bits a word: 01, exponent, mantissa
-static void sniff14ab_level(uint8_t sym, uint8_t idx) {
+// v: 8 x the swing of the subcarrier, in 10 bit ADC steps
+static void sniff14ab_level_add(uint32_t v, uint8_t idx) {
+    if (s_ab.lv_cnt[idx] == 0 || v < s_ab.lv_min[idx]) {
+        s_ab.lv_min[idx] = v;
+    }
+    s_ab.lv_max[idx] = MAX(s_ab.lv_max[idx], v);
+    s_ab.lv_sum[idx] += v;
+    s_ab.lv_cnt[idx]++;
+}
+
+// The amplitude of a card's answer, two bits a word: 01, exponent, mantissa.
+// Between answers 10: the ADC was at its rail. Returns true for that
+static bool sniff14ab_level(uint8_t sym, uint8_t idx) {
     if (s_ab.lv_n == 0) {
         if (sym == 1) {
             s_ab.lv_n = 4;
             s_ab.lv = 0;
         }
-        return;
+        return sym == 2;
     }
     s_ab.lv = (s_ab.lv << 2) | sym;
     if (--s_ab.lv_n == 0) {
-        // half of |I| + |Q| over 16 samples of a square wave: 8 x its swing, in 10 bit ADC steps
-        uint32_t v = ((16 + (s_ab.lv & 0x0F)) << (s_ab.lv >> 4)) >> 4;
-        if (s_ab.lv_cnt[idx] == 0 || v < s_ab.lv_min[idx]) {
-            s_ab.lv_min[idx] = v;
+        // half of |I| + |Q| over 16 samples of a square wave
+        sniff14ab_level_add(((16 + (s_ab.lv & 0x0F)) << (s_ab.lv >> 4)) >> 4, idx);
+    }
+    return false;
+}
+
+// Is the ADC still at its rail when a card may answer, 1100 cycles after the reader?
+static RAMFUNC void sniff14ab_pinned(uint16_t w, uint8_t type, bool pinned) {
+    const bool idle = (type == SNIFF14AB_A) ? ((w >> 12) == 0x0F) : ((w & 0x0C00) == 0x0C00);
+    if (idle == false) {
+        s_ab.idle = 0;
+        return;
+    }
+    if (s_ab.idle > SNIFF14AB_ANSWER) {
+        return;
+    }
+    if (s_ab.idle++ == SNIFF14AB_ANSWER) {
+        s_ab.waits++;
+        if (pinned) {
+            s_ab.waits_pinned++;
+            LED_D_ON();
+        } else {
+            LED_D_OFF();
         }
-        s_ab.lv_max[idx] = MAX(s_ab.lv_max[idx], v);
-        s_ab.lv_sum[idx] += v;
-        s_ab.lv_cnt[idx]++;
     }
 }
 
@@ -764,8 +835,11 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
 
     uint8_t type = SNIFF14AB_B;
     uint8_t tag_a = 0;
+    bool pinned = false;
     if (hbr) {
-        type = (w & 1) ? SNIFF14AB_B : SNIFF14AB_A;
+        // at 106 the bit tells something else, and it is type A only
+        type = ((w & 0x0007) == 1) ? SNIFF14AB_B : SNIFF14AB_A;
+        pinned = ((w & 0x0007) == 3);
         s_ab.hbr_seen |= ((w & 0x0006) == 0);
     } else if (i5 == 0x10) {
         type = (q5 & 0x10) ? SNIFF14AB_A : SNIFF14AB_NONE;
@@ -794,11 +868,15 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
 
     if (type != SNIFF14AB_NONE) {
         if (hbr) {
-            sniff14ab_level((w2 >> 6) & 0x03, type == SNIFF14AB_B);
+            pinned = sniff14ab_level((w2 >> 6) & 0x03, type == SNIFF14AB_B);
         } else if (type == SNIFF14AB_B) {
-            sniff14ab_level((w >> 6) & 0x03, 1);
+            pinned = sniff14ab_level((w >> 6) & 0x03, 1);
             res &= sniff14ab_word_hbr(w & 0x3F, true, &tag_a);
         }
+    }
+
+    if (type == SNIFF14AB_A || type == SNIFF14AB_B) {
+        sniff14ab_pinned(w, type, pinned);
     }
 
     // ---- Reader. Both types are always listened to: a polling command has to get
@@ -824,6 +902,7 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
                 sniff14ab_select(SNIFF14AB_A);
             }
 
+            sniff14ab_guess_wrong(ua->output, ua->len, SNIFF14AB_A);
             if (s_ab.type == SNIFF14AB_A && s_ab.tag_active == false && s_ab.rate_rdr == 0) {
                 sniff14ab_nego_reader(ua->output, ua->len, SNIFF14AB_A);
                 res &= LogTrace(ua->output, ua->len,
@@ -867,6 +946,7 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
                 sniff14ab_store_collision(a->output, a->len, start);
                 res &= LogTrace(a->output, a->len, start, start + bits * 128 + 64 + 128, a->parity, false);
                 s_ab.frames_a++;
+                sniff14ab_level_add(a->level / 7, 0);      // to the unit of the others, by simulation
                 sniff14ab_nego_card(a->output, a->len, SNIFF14AB_A);
             }
             s_ab.tag_active = (a->state == 2);
@@ -907,13 +987,19 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
 
     }
 
+    // no good answer to a PPS or an ATTRIB: most cards take the rates, and they are needed for the next command
+    if (s_ab.nego > 0 && s_ab.tag_active == false && s_ab.tx.state == 0 &&
+            s_ab.words - s_ab.nego_at > ((s_ab.type == SNIFF14AB_A) ? SNIFF14AB_NEGO_A : SNIFF14AB_NEGO_B)) {
+        sniff14ab_nego_use(true);
+    }
+
     s_ab.prev = w;
     s_ab.words++;
     return res;
 }
 
 static void sniff14ab_hbr_init(uint8_t *cmd, uint8_t *cmd_par, uint8_t *resp, uint8_t *resp_par) {
-    MillerHbrInit(&s_ab.mh, cmd, cmd_par, MAX_FRAME_SIZE);
+    MillerFastInit(&s_ab.mh, cmd, cmd_par);
     BpskHbrInit(&s_ab.bh, resp, resp_par, MAX_FRAME_SIZE);
     s_ab.rx.output = cmd;
     s_ab.tx.output = resp;
@@ -1035,11 +1121,31 @@ int SniffIso14443ab(void) {
     Dbprintf("  Type A collisions...... %u", s_ab.collisions);
     sniff14ab_print_collisions();
     Dbprintf("  Bit rate changes....... %u", s_ab.rate_changes);
+    if (s_ab.guesses) {
+        Dbprintf("    without the answer... %u, %u of them wrong", s_ab.guesses, s_ab.guess_wrong);
+    }
+    if (s_ab.mh.repaired || s_ab.mh.broken) {
+        Dbprintf("  Fast type A reader..... %u frames repaired ( missed pauses ), %u broken", s_ab.mh.repaired, s_ab.mh.broken);
+    }
     for (uint8_t i = 0; i < 2; i++) {
         if (s_ab.lv_cnt[i]) {
             Dbprintf("  Type %c card level...... min %u avg %u max %u ADC steps ( %u answers )", 'A' + i,
                      s_ab.lv_min[i] / 8, s_ab.lv_sum[i] / s_ab.lv_cnt[i] / 8, s_ab.lv_max[i] / 8, s_ab.lv_cnt[i]);
         }
+    }
+    // the card frames of A and B have a level each
+    const uint32_t answers = s_ab.lv_cnt[0] + s_ab.lv_cnt[1];
+    Dbprintf("  Commands............... %u, %u with an answer", s_ab.waits, answers);
+    if (s_ab.waits_pinned * 20 > s_ab.waits) {
+        Dbprintf(_YELLOW_("  Signal too strong") ", at the limit of the ADC in %u of %u places for an answer. Move the antenna away from the reader", s_ab.waits_pinned, s_ab.waits);
+    }
+    for (uint8_t i = 0; i < 2; i++) {
+        if (s_ab.lv_cnt[i] && s_ab.lv_sum[i] / s_ab.lv_cnt[i] / 8 < SNIFF14AB_WEAK) {
+            Dbprintf(_YELLOW_("  Type %c card too weak") ", answers get lost. Move the antenna closer to the card", 'A' + i);
+        }
+    }
+    if (answers == 0 && s_ab.waits > 5) {
+        DbpString(_YELLOW_("  No card seen") ", if there was one the antenna has to be closer to it");
     }
     if (s_ab.fragments) {
         Dbprintf("  Card fragments......... %u ( noise before an answer, EMD )", s_ab.fragments);

@@ -52,6 +52,9 @@
 //   level    once per answer: 01, then exponent [3:2], [1:0], mantissa [3:2], [1:0] of its
 //            amplitude: (16 + mantissa) << exponent >> 4, 00 otherwise
 //
+//            10 between answers: the signal was at the rail of the ADC, the strong side, all the period.
+//            For type A at 106 that is bit [0] of the first word
+//
 //   bits     a 1, then up to 5 bits, oldest first, right aligned
 //-----------------------------------------------------------------------------
 
@@ -550,13 +553,22 @@ reg [15:0] second;
 assign hbr_link = hbr | hdr;
 wire load = (cnt == 6'd3);
 
+// at the rail for a whole period: no answer shows there
+reg pinned = 1'b0, pin_all = 1'b0;
+always @(posedge clk)
+begin
+    if (load)
+        pinned <= pin_all;
+    pin_all <= (load | pin_all) & ~|x_now[11:4];
+end
+
 // the level of an answer, two bits a word
 reg [15:0] lv_sh = 16'd0;
 reg [3:0] lv_exp = 4'd0;
 reg [2:0] lv_n = 3'd0;          // symbols to go
 reg lv_norm = 1'b0, lv_lock = 1'b0;
 wire [1:0] lv_sym = (lv_n == 3'd5) ? 2'b01 : (lv_n == 3'd4) ? lv_exp[3:2] : (lv_n == 3'd3) ? lv_exp[1:0]
-                  : (lv_n == 3'd2) ? lv_sh[14:13] : (lv_n == 3'd1) ? lv_sh[12:11] : 2'b00;
+                  : (lv_n == 3'd2) ? lv_sh[14:13] : (lv_n == 3'd1) ? lv_sh[12:11] : {pinned, 1'b0};
 always @(posedge clk)
 begin
     lv_lock <= tag_locked;
@@ -598,7 +610,7 @@ begin
     if (load)
     begin
         hdr <= hbr | soft_a;
-        to_arm <= (hbr | soft_a) ? {word_106[15:10], 5'b10000, 2'b01, 1'b0, soft_a, type_b} : word_106;
+        to_arm <= (hbr | soft_a) ? {word_106[15:10], 5'b10000, 2'b01, 1'b0, soft_a, soft_a ? pinned : type_b} : word_106;
         second <= soft_a ? q_amp : type_b ? {q_rd, card_b}
                          : {(rate_rdr == 2'd3) ? a_lv : {4'd0, rd_a_samples},
                             lv_sym, (rate_tag != 2'd0) ? q_tag : {2'd0, tag_a_mask ? 4'd0 : tag_a_samples}};

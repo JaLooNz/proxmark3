@@ -28,7 +28,6 @@
 //   adc.hex     a sample per carrier cycle, 10 bit, low for a strong field
 //   expect.txt  the frames in it: type, R reader or C card, bytes
 //   truth.txt   start and end of each, in samples
-//   cmds.txt    when the ARM sets the bit rates, and the command
 //
 // From the environment:
 //   G      ADC steps for the whole carrier (10000): size of the reader's modulation, 512 is full scale
@@ -41,6 +40,7 @@
 //          type B (0.05), FeliCa (0.2)
 //   EM     noise of the card before its answer (EMD): 1 two bits, 2 two bytes, 3 random pieces, 4 one
 //          long piece. EG its distance to the answer (1280)
+//   NORATE 1: the card does not answer when higher rates are asked for, both stay at 106 kbit/s
 //
 // The random numbers are those of the C library: the same seed gives the same signal with glibc.
 //-----------------------------------------------------------------------------
@@ -350,10 +350,6 @@ static void gap(void) {
     now += g;
 }
 
-static FILE* rate_file;
-static void set_rates(int rate_reader, int rate_card) {  // the ARM's rate command, some time after the answer
-    fprintf(rate_file, "%d %x\n", (int)((now + 420) * ratio), 0xA000 | rate_reader << 2 | rate_card);
-}
 static int PAUSE[4] = {36, 26, 17, 9};
 static void reader_a_fast(const uint8_t* d, int n, int r) {  // type A reader, rate r
     uint8_t f[300];
@@ -459,6 +455,7 @@ static uint8_t* random_bytes(int n) {
     }
     return rnd_buf;
 }
+static int refuse = 0;  // the card does not answer to the PPS or the ATTRIB, 106 kbit/s goes on
 // REQA, RATS, PPS and four commands with their answers. r: rate of the reader, g: of the card,
 // 0 is 106 kbit/s, 1 212, 2 424, 3 848
 static void session_a(int r, int g) {
@@ -469,8 +466,11 @@ static void session_a(int r, int g) {
     card_a(BYTES(0x06, 0x75, 0x77, 0x81, 0x02, 0x80), 1);
     gap();
     reader_a(BYTES(0xD0, 0x11, (g << 2 | r)), 1, 0, 1);
-    card_a(BYTES(0xD0), 1);
-    set_rates(r, g);
+    if (refuse) {
+        r = g = 0;
+    } else {
+        card_a(BYTES(0xD0), 1);
+    }
     gap();
     for (int k = 0; k < 4; k++) {
         int a = k == 3 ? 60 : 4 + rand() % 12;
@@ -565,8 +565,11 @@ static void session_b(int r, int g) {
     card_b(BYTES(0x50, 0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0x77, 0x81, 0xC1));
     gap();
     reader_b(BYTES(0x1D, 0x11, 0x22, 0x33, 0x44, 0, (g << 6 | r << 4 | 8), 1, 5), 1);
-    card_b(BYTES(0x05));
-    set_rates(r, g);
+    if (refuse) {
+        r = g = 0;
+    } else {
+        card_b(BYTES(0x05));
+    }
     gap();
     for (int k = 0; k < 4; k++) {
         int a = k == 3 ? 60 : 4 + rand() % 12;
@@ -589,6 +592,7 @@ int main(int c, char** v) {
         fprintf(stderr, "usage: %s seed ppm card_level noise plan\n", v[0]);
         return 1;
     }
+    refuse = env("NORATE", 0);
     noise_kind = env("EM", 0);
     noise_gap = env("EG", 1280);
     if (getenv("AMI")) {
@@ -621,7 +625,6 @@ int main(int c, char** v) {
         field[i] = 1;
     }
     expect = fopen("expect.txt", "w");
-    rate_file = fopen("cmds.txt", "w");
     now = 20000 + rand() % 997;
     // plan: A21 = type A, reader 424, card 212
     for (; *pl; pl += 3) {
@@ -636,8 +639,6 @@ int main(int c, char** v) {
     reader_a(BYTES(0x26), 0, 7, 1);
     card_a(BYTES(0x04, 0x00), 0);
     gap();
-    fprintf(rate_file, "99999999 0\n");
-    fclose(rate_file);
     fclose(expect);
     int M = (int)(now * ratio) + 3000;
     if (M > MAX_SAMPLES) {
