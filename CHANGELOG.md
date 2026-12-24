@@ -6,6 +6,7 @@ This project uses the changelog in accordance with [keepchangelog](http://keepac
 - Added `tools/pm5_sniff_sim` - signal generator and test bench for the combined PM5 sniffer, tests for `trace check`
 - Added `trace check` - ISO14443 traces against ISO/IEC 14443-3/-4 and EMV Contactless Level 1: timing, anticollision, activation, chaining, S(WTX), presence check, S(DESELECT), noise before an answer (EMD), and whether reader and card look like EMV
 - Added `trace export` - ISO14443 traces as frame list CSV, FrameLayer and HigherLayer XML
+- Added `hf 14ab sniff` - follows a type A PPS and a type B ATTRIB to 212 / 424 / 848 kbit/s, reports the level of the cards
 - Added `hf 14ab sniff` / `hf 14ab list` - PM5, combined ISO14443-A/B sniffer, the card side follows the last polling command
 - Changed `hf mf info` / `hf 14a info` - detects OTP 2.0 magic tags by nonce timing (@mishamyte)
 - Changed `magic_cards_notes.md` - how Iron Logic readers filter OTP / FUID, OTP 2.0 and MF-3 tags, identifying a personalized OTP 2.0 (@mishamyte)

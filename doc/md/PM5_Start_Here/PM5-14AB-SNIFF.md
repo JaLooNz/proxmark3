@@ -26,8 +26,8 @@ is the stock one.
 | `client/src/tracecheck.c` | `trace check` |
 | `client/src/traceexport.c` | `trace export` |
 
-A reader that asks for more than 106 kbit/s (PPS, ATTRIB) is noticed and reported, the higher rates are
-not followed. The next polling command is seen again.
+212, 424 and 848 kbit/s are followed for both types and in both directions: the firmware reads the rates
+out of the PPS or ATTRIB and sets them once the card confirmed them. A polling command ends them.
 
 ## Results so far
 
@@ -38,26 +38,26 @@ Frames decoded without an error, in percent, the same signals for each version. 
 worse than what a reader and a card should make. *First* is the first version of the sniffer, *before* the one
 without the fixes below, *now* this one, in bold where it changed.
 
-| Signal | 106: first | 106: before | 106: now |
-|---|---|---|---|
-| Normal | 98.0 | 100.0 | 100.0 |
-| Weak signal | 85.3 | 99.3 | 99.3 |
-| Strong signal | 86.7 | 100.0 | 100.0 |
-| High-Q antenna | 37.8 | 80.0 | **85.1** |
-| Damped antenna | 100.0 | 100.0 | 100.0 |
-| Detuned antenna | 49.8 | 96.4 | 96.4 |
-| AC coupling | 90.4 | 99.8 | **100.0** |
-| Card level | 77.6 | 85.3 | 85.3 |
-| Card approaching | 64.0 | 87.7 | 87.7 |
-| Reader power steps | 92.3 | 99.7 | 99.7 |
-| Clock off | 89.5 | 98.8 | 98.8 |
-| Limits of ISO/EMV | 76.7 | 96.3 | **96.5** |
-| Overdriven + slow recovery | 98.3 | 93.0 | **99.7** |
-| Modulation index over spec, normal | 100.0 | 100.0 | 100.0 |
-| Modulation index over spec, overdriven | 95.7 | 91.7 | **100.0** |
-| Modulation index under spec | 57.1 | 100.0 | 100.0 |
-| Card noise before answer (EMD) | 97.7 | 100.0 | 100.0 |
-| All | 82.1 | 95.8 | **96.7** |
+| Signal | 106: first | 106: before | 106: now | 212 - 848: first | 212 - 848: before | 212 - 848: now |
+|---|---|---|---|---|---|---|
+| Normal | 98.0 | 100.0 | 100.0 | 99.1 | 98.7 | **99.1** |
+| Weak signal | 85.3 | 99.3 | 99.3 | 78.2 | 93.3 | **93.7** |
+| Strong signal | 86.7 | 100.0 | 100.0 | 77.1 | 96.7 | **97.1** |
+| High-Q antenna | 37.8 | 80.0 | **85.1** | 30.4 | 68.7 | **72.8** |
+| Damped antenna | 100.0 | 100.0 | 100.0 | 99.6 | 99.8 | 99.8 |
+| Detuned antenna | 49.8 | 96.4 | 96.4 | 47.0 | 82.0 | **82.7** |
+| AC coupling | 90.4 | 99.8 | **100.0** | 93.6 | 96.3 | **97.0** |
+| Card level | 77.6 | 85.3 | 85.3 | 64.6 | 75.5 | **76.0** |
+| Card approaching | 64.0 | 87.7 | 87.7 | 55.1 | 84.8 | **85.5** |
+| Reader power steps | 92.3 | 99.7 | 99.7 | 85.4 | 95.3 | **95.7** |
+| Clock off | 89.5 | 98.8 | 98.8 | 84.1 | 92.6 | **93.1** |
+| Limits of ISO/EMV | 76.7 | 96.3 | **96.5** | 68.4 | 87.2 | **87.5** |
+| Overdriven + slow recovery | 98.3 | 93.0 | **99.7** | 81.7 | 84.8 | **87.3** |
+| Modulation index over spec, normal | 100.0 | 100.0 | 100.0 | 93.8 | 98.6 | **99.5** |
+| Modulation index over spec, overdriven | 95.7 | 91.7 | **100.0** | 82.6 | 85.1 | **98.6** |
+| Modulation index under spec | 57.1 | 100.0 | 100.0 | 56.9 | 98.8 | **99.3** |
+| Card noise before answer (EMD) | 97.7 | 100.0 | 100.0 | 76.5 | 98.2 | **98.8** |
+| All | 82.1 | 95.8 | **96.7** | 73.3 | 89.8 | **91.1** |
 
 Fixes, and the signals they help with:
 
@@ -66,13 +66,17 @@ Fixes, and the signals they help with:
   of the last edge is kept for longer than a SOF. *Modulation index over spec, overdriven*.
 - Type A pauses that reach the rail came out too long and got into the next half bit. They end after 44 cycles. *Overdriven + slow
   recovery*, *High-Q antenna*, *Limits of ISO/EMV*.
+- Bytes of a type B reader at 212 kbit/s could look like the type A polling command 6A, and the card side changed over. A low of 60
+  cycles is no pause. All signals at 212 - 848 kbit/s, the normal one too.
 - The first character of a REQB could show as a one byte answer of a type A card. *Mixed sessions A/B*, 5 false frames less in 5 sessions.
 
 What does not work:
 
 - Where the signal stays at the rail of the ADC until the card answers, the answer is not in the samples. That is an overdriven input
   that recovers slowly; more distance to the antenna helps.
-- An antenna with a Q of 90 smears the pauses into each other. A card of 4 ADC steps is at the limit of the resolution.
+- Type A at 848 kbit/s is the weakest, about 80 % over all signals. Broken frames at the higher bit rates come out as several short
+  ones with a wrong CRC, a few more of them than before.
+- An antenna with a Q of 90 smears the pauses and the higher bit rates into each other. A card of 4 ADC steps is at the limit of the resolution.
 - Tried and dropped: an end after 44 cycles for all pauses of type A. It makes false frames out of noise where the signal is weak, so
   only the ones that reach the rail get it.
 
@@ -83,7 +87,7 @@ Contactless Interface Specification v4.0 (January 2026). *Tested* means in simul
 
 | Property | Limits | Sniffer |
 |---|---|---|
-| Carrier frequency | 13.56 MHz +- 7 kHz (516 ppm) | meets, tested to 800 ppm. At 500 ppm 1 % of the frames or less is lost |
+| Carrier frequency | 13.56 MHz +- 7 kHz (516 ppm) | meets, tested to 800 ppm. At 500 ppm 1 % of the frames or less is lost at 106 kbit/s, 5 to 11 % above |
 | Type A pause, 106 kbit/s | t1 28 - 41 / fc, rise and fall times | meets, tested with random values |
 | Type A overshoot after a pause | to 10 % | not tested |
 | Type B modulation index | 7 - 15 % | meets, tested from 4 to 100 % |
