@@ -109,7 +109,7 @@ What does not work:
 
 - Where the signal stays at the rail of the ADC until the card answers, the answer is not in the samples. That is an overdriven input
   that recovers slowly; more distance to the antenna helps.
-- Type A at 848 kbit/s is the weakest, about 80 % over all signals. Broken frames at the higher bit rates come out as several short
+- Type A at 848 kbit/s is the weakest, about 80 % over all signals, 91 % with the edges below. Broken frames at the higher bit rates come out as several short
   ones with a wrong CRC, a few more of them than before.
 - An antenna with a Q of 90 smears the pauses and the higher bit rates into each other. A card of 4 ADC steps is at the limit of the resolution.
 - Tried and dropped: an end after 44 cycles for all pauses of type A. It makes false frames out of noise where the signal is weak, so
@@ -125,7 +125,8 @@ Where the card's answer to a PPS or an ATTRIB gets lost, the rates are used all 
 them. If the card refused and the reader goes on at 106 kbit/s, the first good frame of it sets 106 again; one
 answer or two frames are lost then. The summary counts these too.
 
-At 212 - 848 kbit/s, decoded frames and false ones, before -> now, 2120 sessions. The numbers in the table above are from before:
+At 212 - 848 kbit/s, decoded frames and false ones, before -> now, 2120 sessions. The numbers in the table above are from before,
+the section after this one has the next step:
 
 | Signal | Decoded, % | False frames |
 |---|---|---|
@@ -141,6 +142,57 @@ At 212 - 848 kbit/s, decoded frames and false ones, before -> now, 2120 sessions
 | Detuned antenna | 82.7 -> 83.0 | 602 -> 135 |
 | Clock off | 93.1 -> 93.0 | 342 -> 98 |
 | All | 91.1 -> 92.7 | 4756 -> 1376 |
+
+## Type A reader above 106 kbit/s: the edge of a pause
+
+A pause at 848 kbit/s is 9 cycles long, the next one can come after 16. The carrier does not get back to its
+level in between, and the AC coupling of the input moves all of it, so a threshold on the level missed pauses.
+Now only the start of a pause counts, the steepest step in the signal (`rd_a_start` in `hi_iso14443ab.v`):
+
+- The change over 3 cycles has to be more than half of what the last pauses made, three quarters of it for the first one of a frame.
+  A card close by can make a step of more than half.
+- No other start for 44, 22 or 11 cycles, at 212, 424 or 848 kbit/s.
+- No start while a card's answer is decoded.
+- The size to compare with fades while nobody sends, so a reader that lowers its power is found again.
+- At 848 kbit/s the slots of the decoder follow the pauses, by a sample after 4 on the same side.
+
+At 212 - 848 kbit/s, decoded frames and false ones, before -> now, the same sessions. 258 of them are better, 13 are worse.
+106 kbit/s did not change.
+
+| Signal | Decoded, % | False frames |
+|---|---|---|
+| Normal | 99.1 -> 99.8 | 1 -> 0 |
+| Weak signal | 94.4 -> 99.0 | 161 -> 20 |
+| Strong signal | 97.4 -> 98.1 | 38 -> 31 |
+| High-Q antenna | 77.5 -> 87.4 | 283 -> 102 |
+| Damped antenna | 99.8 -> 100.0 | 0 -> 0 |
+| Detuned antenna | 83.0 -> 84.2 | 135 -> 141 |
+| AC coupling | 97.8 -> 99.8 | 31 -> 0 |
+| Card level | 83.8 -> 86.9 | 116 -> 76 |
+| Card approaching | 90.4 -> 92.1 | 52 -> 28 |
+| Reader power steps | 96.7 -> 99.6 | 42 -> 9 |
+| Clock off | 93.0 -> 94.8 | 98 -> 69 |
+| Limits of ISO/EMV | 90.1 -> 93.0 | 214 -> 124 |
+| Overdriven + slow recovery | 88.2 -> 95.7 | 94 -> 37 |
+| Modulation index over spec, normal | 99.5 -> 99.5 | 0 -> 0 |
+| Modulation index over spec, overdriven | 98.6 -> 98.6 | 5 -> 5 |
+| Modulation index under spec | 99.5 -> 99.5 | 0 -> 0 |
+| Card noise before answer (EMD) | 98.8 -> 99.6 | 106 -> 103 |
+| Higher rate refused | 86.4 -> 87.9 | 81 -> 81 |
+| All | 92.6 -> 95.2 | 1457 -> 826 |
+
+| Type and rate | Decoded, % | False frames |
+|---|---|---|
+| A, 212 kbit/s | 92.0 -> 95.3 | 361 -> 112 |
+| A, 424 kbit/s | 91.2 -> 95.5 | 287 -> 111 |
+| A, 848 kbit/s | 82.8 -> 91.4 | 485 -> 279 |
+| B, 212 kbit/s | 97.8 -> 97.8 | 43 -> 43 |
+| B, 424 kbit/s | 96.3 -> 96.3 | 58 -> 58 |
+| B, 848 kbit/s | 94.6 -> 94.6 | 223 -> 223 |
+
+What is still lost: an antenna with a Q of 90, one that is detuned by 700 kHz or more and rings as strong as the
+signal, a card of 4 ADC steps, and long answers with a clock 500 ppm off. A limit of 3/8 instead of a half and
+the steepest point instead of the first one above the limit made no difference, they are not in.
 
 ## Is the signal good?
 

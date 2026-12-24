@@ -68,6 +68,7 @@ module hi_iso14443ab(
     input [3:0] tag_a_samples,
     input tag_a_mask,           // reader is sending, no card data
     output rd_a_level,          // the type A reader slicer, for hi_iso14443ab_demod
+    output reg rd_a_start,      // above 106 kbit/s: a pause starts
 
     input [9:0] adc_d,          // inverted: a stronger field is a lower value
 
@@ -110,7 +111,13 @@ end
 
 reg rd_a_prev;
 always @(posedge clk)
-    rd_a_prev <= rd_a;
+    rd_a_prev <= rd_a_level;
+
+// the samples for the ARM's decoder at 106 kbit/s while the reader has a higher rate, for the next polling command
+reg [3:0] rd_a_106 = 4'hF;
+always @(posedge clk)
+    if (cnt[3:0] == 4'd0)
+        rd_a_106 <= {rd_a_106[2:0], rd_a_level};
 
 ////////////////////////////////////////////////////////////////////////////////
 // Reader slicers. The signal is AC coupled, its level says little: it depends on the field, the
@@ -283,6 +290,37 @@ begin
     rd_b_prev <= rd_b_s;
 end
 
+////////////////////////////////////////////////////////////////////////////////
+// Type A reader above 106 kbit/s. The pauses are as short as 9 cycles and 16 apart, the carrier does not get back
+// to its level between them and the AC coupling moves all of it. Only the start of a pause counts, it is
+// the steepest step there is: the change over 3 cycles, two samples summed up. One has to be more than half of what
+// the last ones were, the first of a frame three quarters: a card close by can be more than half as strong. What the
+// reader does in between, less power, is made up for by letting the old size fade while it is quiet.
+////////////////////////////////////////////////////////////////////////////////
+`define F_STEP      11'd24      // of 2046
+reg signed [11:0] f_step = 12'sd0;
+reg [10:0] f_peak = 11'd0;
+reg [5:0] f_wait = 6'd0;        // no other one so soon after a start
+wire [5:0] f_len = (rate_rdr == 2'd3) ? 6'd11 : (rate_rdr == 2'd2) ? 6'd22 : 6'd44;
+reg [13:0] f_idle = 14'd0;       // cycles without the reader and without a card
+wire f_fade = (f_idle[10:0] == 11'h7FF) && ~f_idle[13] && ~tag_busy;
+reg [10:0] f_min = 11'd0;
+wire f_new = ~f_step[11] && (f_step[10:0] > `F_STEP) && (f_step[10:0] > f_min) && (f_wait == 6'd0) && ~tag_busy;
+always @(posedge clk)
+begin
+    f_step <= $signed({2'b00, adc_d}) + $signed({2'b00, x_in[9:0]}) - $signed({2'b00, x_in[29:20]}) - $signed({2'b00, x_in[39:30]});
+    rd_a_start <= f_new;
+    f_wait <= f_new ? f_len : (f_wait != 6'd0) ? f_wait - 1'b1 : 6'd0;
+    f_min <= {1'b0, f_peak[10:1]} + (tag_a_mask ? 11'd0 : {2'd0, f_peak[10:2]});
+    f_idle <= tag_a_mask ? 14'd0 : (tag_busy || f_idle[13]) ? f_idle : f_idle + 1'b1;
+    if (~hbr)
+        f_peak <= 11'd0;
+    else if (f_new || f_fade)
+        f_peak <= f_peak - {3'd0, f_peak[10:3]};
+    else if (f_wait != 6'd0 && ~f_step[11] && f_step[10:0] > f_peak)
+        f_peak <= f_step[10:0];
+end
+
 // two samples a word
 reg b_smp0 = 1'b1, b_smp1 = 1'b1;
 always @(posedge clk)
@@ -309,7 +347,7 @@ reg a_last_x;
 reg [3:0] a_bits;
 reg [8:0] a_sh;                 // LSB first, the newest bit is a_sh[8]
 
-wire a_fall = rd_a_prev & ~rd_a;
+wire a_fall = rd_a_prev & ~rd_a_level;
 wire a_end  = (a_gap == 9'd320);
 wire a_d10  = (a_gap >= 9'd96)  && (a_gap < 9'd160);
 wire a_d15  = (a_gap >= 9'd160) && (a_gap < 9'd224);
@@ -464,7 +502,7 @@ assign poll = poll_a | poll_b;
 assign rd_a_level = rd_a_s | a_cap;
 
 wire [9:0] card_b;              // bits, below
-wire [15:0] word_106 = { rd_a_samples, b_smp0, b_smp1,
+wire [15:0] word_106 = { hbr ? rd_a_106 : rd_a_samples, b_smp0, b_smp1,
                         other_on ? other_word :
                         (locked & type_b) ? card_b
                                           : {5'b10000, locked, (locked & ~tag_a_mask) ? tag_a_samples : 4'b0000} };
