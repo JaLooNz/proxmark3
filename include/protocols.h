@@ -555,6 +555,7 @@ ISO 7816-4 Basic interindustry commands. For command APDU's.
 #define PROTO_FMCOS20   21
 #define PROTO_CALYPSO   22
 #define PROTO_14443AB   23
+#define PROTO_ABC       24
 #define COUNT_OF_PROTOCOLS 24
 
 // Picopass fuses

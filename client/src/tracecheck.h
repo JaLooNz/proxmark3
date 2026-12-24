@@ -21,7 +21,7 @@
 
 #include "common.h"
 
-// protocol: ISO_14443A, ISO_14443B or PROTO_14443AB
+// protocol: ISO_14443A, ISO_14443B, PROTO_14443AB or PROTO_ABC, with FeliCa
 // csv: file for the findings or NULL, verbose: list every finding
 int trace_check(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, const char *csv, bool verbose);
 

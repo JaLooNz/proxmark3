@@ -25,6 +25,7 @@
 #include <time.h>
 #include <inttypes.h>
 
+#include "cmdhflist.h"
 #include "commonutil.h"
 #include "crc16.h"
 #include "fileutils.h"
@@ -210,6 +211,10 @@ static const char *ins_name(const uint8_t *d, size_t len) {
     return "";
 }
 
+bool trace_is_felica(const uint8_t *frame, uint16_t len) {
+    return len >= 4 && frame[0] == 0xB2 && frame[1] == 0x4D;
+}
+
 int trace_parse_frames(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, xframe_t **out, size_t *count) {
 
     size_t cap = 256, n = 0;
@@ -222,6 +227,8 @@ int trace_parse_frames(const uint8_t *trace, uint32_t trace_len, uint8_t protoco
     uint32_t prev = 0;
     uint64_t wraps = 0;
     char last_cmd[32] = {0};
+    uint32_t felica_bit = 64;
+    annotateFelica_init();
 
     for (uint32_t pos = 0; pos + TRACELOG_HDR_LEN <= trace_len;) {
         const tracelog_hdr_t *hdr = (const tracelog_hdr_t *)(trace + pos);
@@ -257,9 +264,28 @@ int trace_parse_frames(const uint8_t *trace, uint32_t trace_len, uint8_t protoco
         x->parity = hdr->frame + hdr->data_len;
         x->response = hdr->isResponse;
 
+        if (protocol == PROTO_ABC && trace_is_felica(x->data, x->len)) {
+            // the sniffer counts from 48 bits before the sync code
+            const uint32_t bits = 48 + x->len * 8U;
+            uint32_t duration = hdr->duration;
+            if (duration == 0xFFFF) {
+                duration = bits * felica_bit;
+                x->long_frame = true;
+            } else {
+                felica_bit = (duration < bits * 48) ? 32 : 64;
+            }
+            x->felica = true;
+            x->start = (wraps + hdr->timestamp) * 4;
+            x->end = x->start + (uint64_t)duration * 4;
+            annotateFelica(x->name, sizeof(x->name), (uint8_t *)x->data, x->len, x->response);
+            last_cmd[0] = 0;
+            n++;
+            continue;
+        }
+
         // 7 bits and the start and end of communication are 1056 cycles or less, a byte is 1200
         bool is_short = (x->response == false) && (x->len == 1) && (hdr->duration < 1120);
-        if (protocol == PROTO_14443AB && x->response == false) {
+        if ((protocol == PROTO_14443AB || protocol == PROTO_ABC) && x->response == false) {
             if (is_short) {
                 type_b = false;
             } else if (x->len > 2 && (x->data[0] == ISO14443B_REQB || x->data[0] == ECP_HEADER)) {
@@ -398,7 +424,7 @@ static void write_csv(FILE *f, const xframe_t *fr, size_t n) {
         us_grouped(b, sizeof(b), fr[i].end);
         fprintf(f, "%zu;%c;%s;", i + 1, fr[i].response ? 'L' : 'P', fr[i].name);
         put_hex(f, fr[i].data, fr[i].len, true);
-        fprintf(f, ";%c;%s;%s\n", fr[i].type_b ? 'B' : 'A', a, b);
+        fprintf(f, ";%c;%s;%s\n", fr[i].felica ? 'F' : fr[i].type_b ? 'B' : 'A', a, b);
     }
 }
 
@@ -418,7 +444,7 @@ static void write_frame_layer(FILE *f, const xframe_t *fr, size_t n) {
     size_t id = 1;
     for (size_t i = 0; i < n; i++) {
         const xframe_t *x = &fr[i];
-        const char *mod = x->type_b ? "TypeB" : "TypeA";
+        const char *mod = x->felica ? "TypeF" : x->type_b ? "TypeB" : "TypeA";
         const char *role = x->response ? "Passive" : "Active";
         const char *elem = x->bits ? "ShortFrame" : "Frame";
         if (x->bits) {
@@ -430,7 +456,7 @@ static void write_frame_layer(FILE *f, const xframe_t *fr, size_t n) {
             fprintf(f, "    <Frame id=\"%zu\" additionalBits=\"\" content=\"", id);
             put_hex(f, x->data, x->len, false);
             fprintf(f, "\" isComplete=\"true\" modulation=\"%s\" senderRole=\"%s\">\n", mod, role);
-            id += (size_t)x->len * (x->type_b ? 10 : 9) + 2;
+            id += (size_t)x->len * (x->felica ? 8 : x->type_b ? 10 : 9) + 2;
         }
         // only between the two sides
         const bool delay = (i > 0) && (fr[i - 1].response != x->response) && (x->start >= fr[i - 1].end);

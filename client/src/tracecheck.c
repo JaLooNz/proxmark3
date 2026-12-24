@@ -32,6 +32,7 @@
 
 #include "commonutil.h"
 #include "crc16.h"
+#include "felicacheck.h"
 #include "fileutils.h"
 #include "parity.h"
 #include "protocols.h"
@@ -1031,6 +1032,17 @@ int trace_check(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, cons
         fprintf(r.csv, "Frame;Time;Sender;Name;Standard;Rule;Finding\n");
     }
 
+    size_t felica = 0;
+    for (size_t i = 0; i < n; i++) {
+        felica += fr[i].felica;
+    }
+    if (felica) {
+        felica_check(fr, n, r.csv, verbose);
+    }
+    if (felica == n) {
+        goto done;
+    }
+
     PrintAndLogEx(INFO, "------------- " _CYAN_("Findings") " -------------");
     PrintAndLogEx(INFO, "  Frame | Start / fc   | Violates  |");
 
@@ -1045,6 +1057,9 @@ int trace_check(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, cons
 
     for (size_t i = 0; i < n; i++) {
         const xframe_t *x = &fr[i];
+        if (x->felica) {
+            continue;
+        }
         fix_end(&c, &fr[i]);
 
         // a 4 bit ACK / NAK, short frames and the ones of the anticollision loop have no CRC
@@ -1146,6 +1161,7 @@ int trace_check(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, cons
     PrintAndLogEx(INFO, "Not in a trace: field strength, modulation index and pulse shapes, load modulation,");
     PrintAndLogEx(INFO, "carrier frequency, EGT, SOF and EOF lengths. This is no conformance test");
 
+done:
     if (r.csv) {
         const bool werr = ferror(r.csv) != 0;
         if (fclose(r.csv) != 0 || werr) {

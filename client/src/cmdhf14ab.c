@@ -32,25 +32,10 @@ static int CmdHF14ABList(const char *Cmd) {
     return CmdTraceListAlias(Cmd, "hf 14ab", "14ab -c");
 }
 
-static int CmdHF14ABSniff(const char *Cmd) {
-    CLIParserContext *ctx;
-    CLIParserInit(&ctx, "hf 14ab sniff",
-                  "Sniff a reader that polls for ISO14443-A and B, and the cards that answer it.\n"
-                  "The card side follows the last polling command: REQA / WUPA / VASUP-A or\n"
-                  "REQB / WUPB / VASUP-B. Nothing is recorded before the first one.\n"
-                  "Use `hf 14ab list` to view collected data.",
-                  "hf 14ab sniff"
-                 );
-    void *argtable[] = {
-        arg_param_begin,
-        arg_param_end
-    };
-    CLIExecWithReturn(ctx, Cmd, argtable, true);
-    CLIParserFree(ctx);
-
+int hf_14ab_sniff(uint8_t flags, const char *group) {
     PacketResponseNG resp;
     clearCommandBuffer();
-    SendCommandNG(CMD_HF_ISO14443AB_SNIFF, NULL, 0);
+    SendCommandNG(CMD_HF_ISO14443AB_SNIFF, &flags, sizeof(flags));
 
     PrintAndLogEx(INFO, "Press " _GREEN_("pm3 button") " or " _GREEN_("<Enter>") " to abort sniffing");
 
@@ -72,9 +57,28 @@ static int CmdHF14ABSniff(const char *Cmd) {
     }
 
     PrintAndLogEx(INFO, "Done!");
-    PrintAndLogEx(HINT, "Hint: Try `" _YELLOW_("hf 14ab list") "` to view captured tracelog");
+    PrintAndLogEx(HINT, "Hint: Try `" _YELLOW_("%s list") "` to view captured tracelog", group);
     PrintAndLogEx(HINT, "Hint: Try `" _YELLOW_("trace save -h") "` to save tracelog for later analysing");
     return PM3_SUCCESS;
+}
+
+static int CmdHF14ABSniff(const char *Cmd) {
+    CLIParserContext *ctx;
+    CLIParserInit(&ctx, "hf 14ab sniff",
+                  "Sniff a reader that polls for ISO14443-A and B, and the cards that answer it.\n"
+                  "The card side follows the last polling command: REQA / WUPA / VASUP-A or\n"
+                  "REQB / WUPB / VASUP-B. Nothing is recorded before the first one.\n"
+                  "Use `hf 14ab list` to view collected data.",
+                  "hf 14ab sniff"
+                 );
+    void *argtable[] = {
+        arg_param_begin,
+        arg_param_end
+    };
+    CLIExecWithReturn(ctx, Cmd, argtable, true);
+    CLIParserFree(ctx);
+
+    return hf_14ab_sniff(0, "hf 14ab");
 }
 
 static command_t CommandTable[] = {

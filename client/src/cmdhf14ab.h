@@ -23,4 +23,7 @@
 
 int CmdHF14AB(const char *Cmd);
 
+// flags: FPGA_HF_ISO14443AB_*, group: the commands to hint at
+int hf_14ab_sniff(uint8_t flags, const char *group);
+
 #endif

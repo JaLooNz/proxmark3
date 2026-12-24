@@ -34,6 +34,7 @@ typedef struct {
     uint16_t len;
     uint8_t bits;           // of a short frame, else 0
     bool type_b;
+    bool felica;            // from the sync code on, type_b is false then
     bool response;
     bool long_frame;        // the trace has no duration for it, the end is estimated for 106 kbit/s
     uint64_t start;         // in quarters of a carrier cycle
@@ -41,10 +42,14 @@ typedef struct {
     char name[32];
 } xframe_t;
 
+// a FeliCa frame in a trace that has ISO14443 as well. No ISO14443 frame of 4 bytes or more starts so:
+// B2 is an R(NAK) block, that has its CRC and nothing else
+bool trace_is_felica(const uint8_t *frame, uint16_t len);
+
 // the frames of a trace, the caller frees them. They point into the trace
 int trace_parse_frames(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, xframe_t **out, size_t *count);
 
-// protocol: ISO_14443A, ISO_14443B or PROTO_14443AB
+// protocol: ISO_14443A, ISO_14443B, PROTO_14443AB or PROTO_ABC, with FeliCa
 int trace_export(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, const char *name, uint8_t what);
 
 #endif
