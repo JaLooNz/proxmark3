@@ -171,9 +171,9 @@ def polling(rounds):
     """a reader without a card, then a type A and a type B card. Returns it and the lines with an answer"""
     out, t = b'', 0
     for _ in range(rounds):
-        for x in ('26', '500057cd', '050000713f'):
+        for x in ('26', '500057cd', '05000071ff'):
             out, t = out + record(t, 0, bytes.fromhex(x)), t + 70000
-    for x, y in (('26', '4400'), ('050000713f', '50112233440000000033818180')):
+    for x, y in (('26', '4400'), ('05000071ff', '50112233440000000033818180')):
         y = bytes.fromhex(y)
         if len(y) > 2:
             crc = 0xFFFF
