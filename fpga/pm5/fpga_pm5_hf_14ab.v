@@ -104,7 +104,7 @@ always @(negedge ck_1356meg)
     adc_half <= adc_d10;
 
 wire [5:0] cnt;
-wire rd_a, rd_a_active, rd_a_slicer, rd_a_level, b_reader, type_b, hbr, hbr_link;
+wire rd_a, rd_a_active, rd_a_slicer, rd_a_start, rd_a_level, b_reader, type_b, hbr, hbr_link;
 wire [3:0] rd_a_samples, tag_a_samples, slot_amp;
 wire slot_push, tag_push, tag_bit, tag_busy, tag_locked;
 wire [15:0] tag_level;
@@ -121,6 +121,7 @@ hi_iso14443ab_demod demod(
     .ab_b_reader (b_reader),
     .ab_hbr     (hbr_link),
     .ab_reader_level (rd_a_slicer),
+    .ab_reader_start (rd_a_start),
     .sync_cnt   (cnt),
     .reader_signal (rd_a),
     .reader_active (rd_a_active),
@@ -145,6 +146,7 @@ hi_iso14443ab sniff(
     .tag_a_samples (tag_a_samples),
     .tag_a_mask    (rd_a_active),
     .rd_a_level    (rd_a_slicer),
+    .rd_a_start    (rd_a_start),
     .adc_d         (adc_half),
     .rate_toggle   (sc_toggle),
     .rate_tag      (rate[1:0]),

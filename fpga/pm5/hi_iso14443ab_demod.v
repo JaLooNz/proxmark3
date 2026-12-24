@@ -39,6 +39,7 @@ module hi_iso14443ab_demod(
     input ab_b_reader,                  // the type B reader is sending
     input ab_hbr,                       // the bit rates are in use
     input ab_reader_level,              // the reader at 106 kbit/s
+    input ab_reader_start,              // above it: a pause starts
     output [5:0] sync_cnt,
     output reader_signal,
     output reader_active,
@@ -121,63 +122,20 @@ wire rd_cnear = (rd_cd[10:5] == 6'd0) || (rd_cd[10:5] == 6'h3F);           // -3
 wire rd_cfar = ~((rd_exc[10:5] == 6'd0) || (rd_exc[10:5] == 6'h3F));       // the base more than 32 off
 wire rd_cmid = (rd_cx[9:6] != 4'd0) && (rd_cx[9:6] != 4'hF);               // not at a rail (64 .. 959)
 wire rd_tag;                    // a clipping tag modulated within the last 256 samples (below): no pause can begin
-// At the PPS rates pauses are shorter and weaker than the 106 ones the peak was learned from. 212: 12 samples above a
-// quarter of the peak, clipped or not; pauses are held off while an answer is decoded (rd_hb_busy) and while a clipping
-// tag dips (rd_tag).
+// At the PPS rates the start of a pause comes from hi_iso14443ab, from its edge. Pauses are held off while an answer
+// is decoded (rd_hb_busy). Each is shown with a length of its own, the next one can be 64, 32 or 16 samples away.
 wire rd_hbr = (rate_rdr != 2'd0);
 // 848: a byte to the ARM every 32 samples (the same format: 4 reader slots of 8 samples, 2 tag bits)
 // The combined sniffer has a link of its own, there the card's rate does not matter to the reader side
 wire rate848 = (rate_rdr == 2'd3);
 wire rd_hb_busy;                // a PPS rate answer is being decoded (below): the reader may not send
-wire rd_above4 = rd_above_f && (rd_exc[9:0] > {2'b00, rd_peak[9:2]});
-reg [3:0] rd_run4;              // samples in a row above a quarter of the peak
-// 848: a frame's later pauses sag under a run of them. Inside a reader frame (rd_dm) the card cannot send, so there 3
-// samples above an eighth of the peak start a pause (narrow bumps further off), 5 samples after the rise as with 6 in a
-// row above a quarter, which the first pause still needs.
-wire rd_above8 = rd_above_f && (rd_exc[9:0] > {3'b000, rd_peak[9:3]});
-reg [3:0] rd_run8;              // samples in a row above an eighth of the peak
-reg [3:0] rd_s8 = 4'd15;        // samples since the input last rose above an eighth (15: long ago)
-reg rd_b8 = 1'b0;               // and it stayed there 3 samples: a bump, not a ripple
-reg rd_f106 = 1'b0;             // a 106 pause since the reader was last quiet (below): no bump rule
-// 848 at contact: a frame's first two pauses merge at the rail with a dip of 1 - 4 samples between them. Inside a frame
-// whose pauses clip, a return to the rail after at least 10 samples there and at most 6 off it, above a quarter of the
-// peak all the while, is a start, 5 samples on (as with 6 in a row). No 106 pause dips so.
-reg rd_rail_q = 1'b0;
-reg [2:0] rd_dipn = 3'd0;       // samples off the rail in this dip, up to 6
-reg rd_dipok = 1'b0;            // this dip can be the gap between two pauses
-reg rd_rdip = 1'b0;             // back at the rail after such a dip
-wire rd_start_dip = rate848 && rd_clip && rd_dm && rd_rdip && rd_rr == 5'd4;
-wire rd_dip_back = rd_rail && ~rd_rail_q && rd_dipok;
-wire rd_start848 = (rd_above4 && rd_run4 == 4'd5) || (rd_dm && ~rd_f106 && rd_s8 == 4'd5 && rd_b8) || rd_start_dip;
-// 424: narrow pauses, above an eighth of the peak: 12 samples for a frame's first pause, after 32 quiet samples (a
-// clipping card's half cycles sit at the top for 8), and 8 inside a frame (the card's dips still hold pauses off)
-wire rd_start424 = (rate_rdr != 2'd2) ? (rd_above4 && rd_run4 == 4'd11)
-                                      : rd_above8 && (rd_dm ? rd_run8 == 4'd7 : (rd_run8 == 4'd11 && rd_qb[5]));
-wire rd_start = ~rd_tag && ~rd_hb_busy && (rd_hbr ? (rate848 ? rd_start848 : rd_start424)
-                                                  : rd_start106);
+wire rd_start = ~rd_hb_busy && (rd_hbr ? ab_reader_start : ~rd_tag && rd_start106);
 wire rd_fp = rd_ah && rd_start && ~rd_dm && ~rd_hbr;  // a 106 frame's first pause begins: learn the peak and the flag again
 // the modes the ARM sets between two sniffs have minor mode 0 too: a new sniff is a new selection of the 14a major mode
 wire rd_in_sniff = enable;
-// a pause ends below the idle level after at least rd_wmin samples, after rd_wcap whatever the level (424: pause starts
-// can be 32 samples apart; 848: 8 sample slots)
-wire [5:0] rd_wmin = rate848 ? 6'd7 : (rate_rdr == 2'd2) ? 6'd16 : 6'd35;
-wire [5:0] rd_wcap = rate848 ? 6'd10 : (rate_rdr == 2'd2) ? 6'd20 : 6'd63;
-// A 106 pause at a PPS rate (the reader starting over with a REQA / WUPA, or the field going off) has to reach the ARM's
-// 106 decoders whole: one still above half the peak when the short hold would end is held as at 106 (848 pauses stay
-// above half for at most 13 samples, a 106 one for 44). Until the reader is quiet again the bump rule is off.
-reg rd_lp = 1'b0;               // this pause is a 106 one
-reg rd_hd = 1'b0;               // this pause has been under half the peak since it began
-wire rd_lpn = rd_lp || (rd_hbr && rd_w == rd_wcap && rd_above && ~rd_hd);
-wire [5:0] rd_wmin_e = rd_lpn ? 6'd35 : rd_wmin;
-wire [5:0] rd_wcap_e = rd_lpn ? 6'd63 : rd_wcap;
-// not if it comes back to the rail after a dip (merged 848 pauses at contact) or falls under half the peak within 20
-// samples (106 pauses stay above half for 34+)
-wire rd_cancel106 = ~rd_ah && rd_lp && rate848 && rd_w < 6'd20 && ((rd_clip && rd_dip_back) || ~rd_above);
-wire [3:0] rd_uh_n = rd_w[3:0] + 4'd7;                        // rd_w - 9, the samples since w = 10 (1 .. 10)
-wire [15:0] rd_uh_t = 16'h7FFF >> ~rd_uh_n;                   // rd_uh_n ones (a constant shifted: LUTs, no carry chain)
-wire [9:0] rd_unhold = rd_uh_t[9:0];                          // they go back to carrier
-wire rd_lp_set = ~rd_ah && rd_lpn && ~rd_lp;                  // this pause is found to be a 106 one now (at w = 10)
-wire [15:0] rd_wmask = (|rd_w[5:4] || &rd_w[3:0]) ? 16'hFFFF : (16'hFFFF >> ~rd_w[3:0]);   // its samples so far
+// a pause ends below the idle level after at least 35 samples, after 63 whatever the level
+wire [5:0] rd_wmin = rate848 ? 6'd10 : (rate_rdr == 2'd2) ? 6'd20 : 6'd35;
+wire [5:0] rd_wcap = rd_hbr ? rd_wmin : 6'd63;
 
 always @(negedge adc_clk)
 begin
@@ -191,74 +149,22 @@ begin
     rd_swq <= rd_swing;
     rd_qs <= rd_sw0 ? 6'd0 : (&rd_qs) ? rd_qs : rd_qs + 1'b1;
     rd_qo <= (rd_sw0 && ~rd_qs[5]) ? 8'd0 : (&rd_qo) ? rd_qo : rd_qo + 1'b1;
-    rd_run4 <= ~rd_above4 ? 4'd0 : (rd_run4 == 4'd15) ? 4'd15 : rd_run4 + 1'b1;
-    rd_run8 <= ~rd_above8 ? 4'd0 : (rd_run8 == 4'd15) ? 4'd15 : rd_run8 + 1'b1;
-    if (rd_above8 && rd_run8 == 4'd0)
-    begin
-        rd_s8 <= 4'd1;
-        rd_b8 <= 1'b0;
-    end
-    else
-    begin
-        if (rd_s8 != 4'd15)
-            rd_s8 <= rd_s8 + 1'b1;
-        if (rd_above8 && rd_run8 == 4'd2)
-            rd_b8 <= 1'b1;
-    end
     rd_rr <= ~rd_rail ? 5'd0 : (rd_rr == 5'd31) ? 5'd31 : rd_rr + 1'b1;
-    rd_rail_q <= rd_rail;
-    if (rd_rail_q && ~rd_rail)
-    begin
-        rd_dipok <= (rd_rr >= 5'd10) && rd_above4;      // left the rail
-        rd_dipn <= 3'd1;
-        rd_rdip <= 1'b0;
-    end
-    else if (~rd_rail)
-    begin
-        if (rd_dipn != 3'd6)
-            rd_dipn <= rd_dipn + 1'b1;
-        if (rd_dipn == 3'd6 || ~rd_above4)
-            rd_dipok <= 1'b0;
-    end
-    else if (~rd_rail_q)
-    begin
-        rd_rdip <= rd_dipok;                            // back at the rail
-        rd_dipok <= 1'b0;
-    end
-    else if (rd_rr == 5'd4)
-        rd_rdip <= 1'b0;                                // taken (or not) 5 samples on
     if (rd_ah)
     begin
         if (rd_start)
         begin
             rd_ah <= 1'b0;
             rd_w <= 6'd0;
-            rd_lp <= 1'b0;
-            rd_hd <= ~rd_above;
         end
     end
     else
     begin
         if (rd_w != 6'd63)
             rd_w <= rd_w + 1'b1;
-        if (~rd_above)
-            rd_hd <= 1'b1;
-        if (rd_lpn)
-        begin
-            rd_lp <= 1'b1;
-            rd_f106 <= 1'b1;
-        end
         // a pause ends after 64 samples whatever the level, so a wrong idle level cannot hold "reader active" for good
-        if ((rd_below && rd_w >= rd_wmin_e) || rd_w == rd_wcap_e)
+        if ((rd_below && rd_w >= rd_wmin) || rd_w == rd_wcap)
             rd_ah <= 1'b1;
-        // merged 848 pauses at contact stay above half the peak through the hold and were held as a 106 one: the hold
-        // ends where they come back to the rail (the pause shown 10 long, rd_hist), and the dip rule starts the next one
-        if (rd_cancel106)
-        begin
-            rd_ah <= 1'b1;
-            rd_lp <= 1'b0;
-            rd_f106 <= 1'b0;
-        end
     end
 
     // reader active: a pause within the last 256 samples
@@ -270,7 +176,6 @@ begin
     else if (rd_quiet == 9'd255)
     begin
         rd_dm <= 1'b0;
-        rd_f106 <= 1'b0;
     end
     else
         rd_quiet <= rd_quiet + 1'b1;
@@ -304,7 +209,6 @@ begin
         rd_quiet <= 9'd0;
         rd_base <= 10'd448;
         rd_one <= 1'b0;
-        rd_f106 <= 1'b0;
     end
     else
     begin
@@ -971,77 +875,65 @@ reg [3:0] tag_data;
 // with 16 samples of room for the later pauses, which come out of a saturated front end later and later: inside a frame
 // the tap follows them, a start that would show e samples off its point moving it by e. A later start shortens the delay,
 // which cannot show a start that was not there; a longer one is taken only where the level it switches to is not a pause
-// under carrier. At 848 the later pauses jump around within a few samples: a fixed window instead (rd_e8 below), the first
-// pause with 8 samples more delay for the merged pause rewrite.
+// under carrier. At 848 the tap moves by one sample once four pauses in a row were on the same side of mid-slot.
 reg [31:0] rd_hist = 32'hFFFFFFFF;          // rdr_ah, 1 .. 32 samples ago
 reg [4:0] rd_dly = 5'd0;
 reg rd_lvl_q;
 // 848 sends pause starts, not the level: a slot reads pause when a delayed start came since the last slot sample (pause
-// starts are at least 2 slots apart, so a carrier slot always lies between them). A 106 pause (rd_lp) shows as its level:
-// the ARM's 106 decoders take it from pairs of slots.
-reg [17:0] rd_lph = 18'd0;                  // rd_lp, 1 .. 18 samples ago (the 848 tap is at most 17)
+// starts are at least 2 slots apart, so a carrier slot always lies between them).
 reg rd_lvl_dq = 1'b1;
 reg rd_s848 = 1'b0;                         // a delayed start since the last slot sample
 wire rd_lvl_d = rd_hist[rd_dly];
-// the early move below (2 more delay) shows 2 samples of history again: no pause start counts in them
-reg [1:0] rd_rep = 2'd0;
-wire rd_ev848 = rd_lvl_dq && ~rd_lvl_d && ~|rd_rep;
-wire rdr_lvl = rd_hbr ? (rate848 ? ~(rd_s848 || rd_ev848 || (~rd_lvl_d && rd_lph[rd_dly])) : rd_lvl_d) : rdr_ah;
+reg rd_rep = 1'b0;                          // one more delay shows a sample again: no pause starts there
+wire rd_ev848 = rd_lvl_dq && ~rd_lvl_d && ~rd_rep;
+wire rdr_lvl = rd_hbr ? (rate848 ? ~(rd_s848 || rd_ev848) : rd_lvl_d) : rdr_ah;
 // where this start would show with the tap as it is: (cnt + 1 + tap) mod 16 against 7
 wire [3:0] rd_ph = negedge_cnt[3:0] + 4'd1 + rd_dly[3:0];
 wire [3:0] rd_e16 = rd_ph - 4'd7;
 wire signed [5:0] rd_e = $signed({{2{rd_e16[3]}}, rd_e16});
-// 848: the first pause shows 6 before the 8 sample instant, so a slot takes the starts from 1 early to 6 late; once one is
-// 3 - 5 late the window moves 2 later for the rest of the frame
-wire [2:0] rd_e8 = rd_ph[2:0] - 3'd2;
-reg rd_late = 1'b0;
-// weak frames' pauses are bumps under the rail at the window's early end, where a baseline wander shows them early: after
-// a pause that did not reach the rail the window moves 2 earlier for the rest of the frame instead (-3 .. +4)
-reg rd_early = 1'b0;
-reg rd_fclip = 1'b0;            // at the rail since the last pause start (its tail, or this one's rise)
+// 848: the first pause shows 4 samples before the slot ends, this is how far off that a later one is
+wire signed [2:0] rd_e8 = {~rd_ph[2], rd_ph[1:0]};
+reg signed [2:0] rd_side = 3'sd0;
 wire signed [6:0] rd_dly_t = $signed({2'b00, rd_dly}) - rd_e;
 wire rd_dly_ok = (rd_dly_t >= 7'sd1) && (rd_dly_t <= 7'sd31)
                  && ~(rd_e < 6'sd0 && rd_hist[rd_dly] && ~rd_hist[rd_dly_t[4:0]]);
 
 always @(negedge adc_clk)
 begin
-    rd_hist <= {rd_hist[30:0], rdr_ah} | {22'd0, rd_cancel106 ? rd_unhold : 10'd0};
-    // a 106 pause is found so 10 samples in: it shows as level from its start (those samples are still in the tap);
-    // merged 848 pauses taken for one (rd_cancel106) are not one after all
-    rd_lph <= rd_cancel106 ? ({rd_lph[16:0], 1'b0} & ~{{2{|rd_w[5:4] || &rd_w[3:0]}}, rd_wmask})
-                           : ({rd_lph[16:0], rd_lp} | (rd_lp_set ? 18'h007FF : 18'd0));
+    rd_hist <= {rd_hist[30:0], rdr_ah};
     rd_lvl_dq <= rd_lvl_d;
-    rd_rep <= {rd_rep[0], 1'b0};
+    rd_rep <= 1'b0;
     if (negedge_cnt[2:0] == 3'd0)
         rd_s848 <= 1'b0;                    // taken by reader_data on this edge
     else if (rd_ev848)
         rd_s848 <= 1'b1;
     rd_lvl_q <= rdr_ah;
     if (rd_hbr && rd_lvl_q && ~rdr_ah)
-        rd_fclip <= 1'b0;               // a pause starts: whether it clips is found from here on
-    else if (rd_rail)
-        rd_fclip <= 1'b1;
-    if (rd_hbr && rd_lvl_q && ~rdr_ah)
     begin
         if (~rdr_dm)
         begin
-            rd_dly <= rate848 ? {2'b01, 3'd1 - negedge_cnt[2:0]} : {1'b1, 4'd6 - negedge_cnt[3:0]};
-            rd_late <= 1'b0;
-            rd_early <= 1'b0;
+            rd_dly <= rate848 ? {2'b01, 3'd3 - negedge_cnt[2:0]} : {1'b1, 4'd6 - negedge_cnt[3:0]};
+            rd_side <= 3'sd0;
         end
         else if (rate848)
         begin
-            if (~rd_late && ~rd_early && ~rd_fclip)
+            if (rd_e8 == 3'sd0)
+                rd_side <= 3'sd0;
+            else if (~rd_e8[2] && rd_side == 3'sd3)
             begin
-                rd_dly <= rd_dly + 5'd2;
-                rd_early <= 1'b1;
-                rd_rep <= 2'b11;
+                rd_dly <= rd_dly - 1'b1;
+                rd_side <= 3'sd0;
             end
-            else if (~rd_late && ~rd_early && rd_e8 >= 3'd3 && rd_e8 <= 3'd5)
+            else if (rd_e8[2] && rd_side == -3'sd3)
             begin
-                rd_dly <= rd_dly - 5'd2;
-                rd_late <= 1'b1;
+                rd_dly <= rd_dly + 1'b1;
+                rd_rep <= 1'b1;
+                rd_side <= 3'sd0;
             end
+            else if (rd_e8[2])
+                rd_side <= (rd_side > 3'sd0) ? -3'sd1 : rd_side - 3'sd1;
+            else
+                rd_side <= (rd_side < 3'sd0) ? 3'sd1 : rd_side + 3'sd1;
         end
         else if (rd_dly_ok)
             rd_dly <= rd_dly_t[4:0];
