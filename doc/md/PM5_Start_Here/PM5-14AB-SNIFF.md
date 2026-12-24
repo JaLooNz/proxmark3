@@ -76,6 +76,18 @@ What does not work:
 - Tried and dropped: an end after 44 cycles for all pauses of type A. It makes false frames out of noise where the signal is weak, so
   only the ones that reach the rail get it.
 
+## Is the signal good?
+
+When the sniff ends the summary tells:
+
+- *Signal too strong*: at how many places for an answer the ADC was still at its limit, 1100 cycles after the
+  reader. No decoder finds an answer there, the antenna has to go away from the reader. LED D is on meanwhile.
+- *card too weak*: the card's subcarrier makes less than 5 ADC steps, answers get lost.
+- *No card seen*: commands, but no answer to any.
+
+In simulation the first one came up where answers were lost because of it, 6 of 7, and not with the same reader
+where the signal recovers faster. The limit for a weak card is from simulation as well.
+
 ## The sniffer against the signal limits of the standards
 
 Compared with ISO/IEC 14443-2:2020, ISO/IEC 14443-3:2018, ISO/IEC 10373-6:2025 and the EMV

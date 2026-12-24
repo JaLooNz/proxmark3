@@ -14,11 +14,11 @@
 #
 # See LICENSE.txt for the text of the license.
 # -----------------------------------------------------------------------------
-# Makes a program for the PC out of the decoders of the firmware, armsrc/iso14443ab.c and what it uses:
+# Makes C for the PC out of the decoders of the firmware, armsrc/iso14443ab.c and what it uses:
 #
 #   make_decoder.py <root of the repository> <output.c>
 #
-# It reads words.txt, prints the frames and writes them to sim.trace, a file for `trace load`
+# testbench.cpp feeds it. It prints the frames and writes them to sim.trace, a file for `trace load`
 # -----------------------------------------------------------------------------
 import os
 import re
@@ -57,6 +57,7 @@ STUBS = r'''#include <stdint.h>
 #define LED_D_ON()
 #define LED_D_OFF()
 #define ABS(a) ((a)<0?-(a):(a))
+#define ARRAYLEN(x) (sizeof(x)/sizeof((x)[0]))
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define MAX(a,b) ((a)>(b)?(a):(b))
 #define MAX_FRAME_SIZE 256
@@ -70,6 +71,7 @@ STUBS = r'''#include <stdint.h>
 #define ISO14443B_REQB 5
 #define CRC_14443_A 0
 #define CRC_14443_B 1
+typedef int CrcType_t;
 #define SSP_CLK_RX_READY_TICK 0
 static uint32_t GetCountSspClk(void){return 0;}
 static bool check_crc(int t,const uint8_t*d,int n){uint16_t c=t?0xffff:0x6363;n-=2;for(int i=0;i<n;i++){uint8_t b=d[i]^(c&0xff);b^=b<<4;c=(c>>8)^(b<<8)^(b<<3)^(b>>4);}if(t)c=~c;return d[n]==(c&0xff)&&d[n+1]==c>>8;}
@@ -99,6 +101,8 @@ if felica:
     parts.append(re.sub(r'#include ["<][^\n]*', '', read('felica_sniff.h') + read('felica_sniff.c')))
 parts.append('#define PM5\n#define ISO14443A_CMD_PPS 0xD0\n#define ISO14443B_ATTRIB 0x1D\n')
 parts.append(no_includes(read('pm5_sniff_hbr.h') + read('pm5_sniff_hbr.c')))
+if os.path.exists(os.path.join(root, 'armsrc', 'iso14443ab_miller.c')):
+    parts.append(re.sub(r'#include ["<][^\n]*', '', read('iso14443ab_miller.h') + read('iso14443ab_miller.c')))
 parts.append(cut(header, 'typedef struct {\n    enum {\n        DEMOD_14A_UNSYNCD', '} tUart14a;') + '} tUart14a;\n')
 parts.append(re.search(r'#define DELAY_READER_AIR2ARM_AS_SNIFFER.*', header).group(0) + '\n')
 miller = cut(
@@ -111,20 +115,24 @@ parts.append(cut(iso14443ab, '#define SNIFF14AB_NONE', 'int SniffIso14443ab('))
 
 if fast:
     init = 'sniff14ab_hbr_init(y[0], y[1], y[2], y[3]);'
-    # the ARM leaves out some words when it sets the rates
-    rates = 'if (s_ab.nego_set) { s_ab.nego_set = 0; drop = DROP; s_ab.words += DROP; }'
+    rates = 'if (s_ab.nego_set) { s_ab.nego_set = false; return s_ab.rate_tag | (s_ab.rate_rdr << 2); }'
 else:
     init = 's_ab.sa.output = x[2]; s_ab.sa.parity = x[3]; s_ab.tx.output = x[5];'
     rates = ''
 if felica:
     init += ' FelicaSniffInit(&s_ab.fel, z);'
 
+# what the firmware has to say about the signal
+signal = ''
+if 'waits_pinned' in iso14443ab:
+    signal = ('fprintf(stderr, "at the rail %u of %u, level A %u B %u\\n", s_ab.waits_pinned, s_ab.waits, '
+              's_ab.lv_cnt[0] ? s_ab.lv_sum[0] / s_ab.lv_cnt[0] : 0, s_ab.lv_cnt[1] ? s_ab.lv_sum[1] / s_ab.lv_cnt[1] : 0);')
 parts.append('''
 static uint8_t cur(void) {
     return "-ABC"[s_ab.type == SNIFF14AB_A ? 1 : s_ab.type == SNIFF14AB_B ? 2 : s_ab.type == SNIFF14AB_NONE ? 0 : 3];
 }
 
-int main(void) {
+void decoder_init(void) {
     static uint8_t x[6][300], y[4][300], z[300];
     (void)y;
     (void)z;
@@ -132,22 +140,26 @@ int main(void) {
     Demod14aInit(x[2], 256, x[3]);
     s_ab.ub.output = x[4];
     %s
-    int drop = 0;
-    unsigned w;
     tr = fopen("sim.trace", "wb");
-    FILE *f = fopen("words.txt", "r");
-    while (fscanf(f, "%%x", &w) == 1) {
-        if (drop) {
-            drop--;
-            continue;
-        }
-        sniff14ab_word(w);
-        %s
-    }
-    fclose(tr);
-    return 0;
 }
-''' % (init, rates))
+
+// one word of the FPGA. Returns the bit rates to set, or -1
+int decoder_word(unsigned w) {
+    sniff14ab_word(w);
+    %s
+    return -1;
+}
+
+// periods of 64 cycles that went by while the rates were set
+void decoder_lost(unsigned n) {
+    s_ab.words += n;
+}
+
+void decoder_end(void) {
+    fclose(tr);
+    %s
+}
+''' % (init, rates, signal))
 
 with open(out, 'w') as f:
     f.write('\n'.join(parts))

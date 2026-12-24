@@ -54,6 +54,8 @@
 
 // carrier cycles
 #define SNIFF14AB_WORD    64
+#define SNIFF14AB_ANSWER  17    // words after the reader, no card answers before
+#define SNIFF14AB_WEAK    5     // ADC steps, below them answers get lost
 #define SNIFF14AB_ETU     128
 
 // Two or more type A cards answer bit for bit in step. Where they differ the bit is modulated
@@ -131,10 +133,13 @@ static struct {
     uint16_t first;
     uint8_t lv_n;               // level symbols to come
     uint8_t lv;
-    uint32_t lv_cnt;            // answers with a level, type B
-    uint32_t lv_sum;
-    uint32_t lv_min;
-    uint32_t lv_max;
+    uint32_t lv_cnt[2];            // answers with a level, type A and B
+    uint8_t idle;               // words since the reader sent
+    uint32_t waits;             // times a card could answer
+    uint32_t waits_pinned;      // and the ADC was at its rail
+    uint32_t lv_sum[2];
+    uint32_t lv_min[2];
+    uint32_t lv_max[2];
     uint32_t rate_changes;      // asked for by a PPS or ATTRIB
     sniff14ab_card_b_t tx;       // type B card
     uint32_t fragments;     // of cards, too short for a frame: noise before an answer (EMD)
@@ -558,25 +563,52 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
     return false;
 }
 
-// The amplitude of a card's answer, two bits a word: 01, exponent, mantissa
-static void sniff14ab_level(uint8_t sym) {
+// v: 8 x the swing of the subcarrier, in 10 bit ADC steps
+static void sniff14ab_level_add(uint32_t v, uint8_t idx) {
+    if (s_ab.lv_cnt[idx] == 0 || v < s_ab.lv_min[idx]) {
+        s_ab.lv_min[idx] = v;
+    }
+    s_ab.lv_max[idx] = MAX(s_ab.lv_max[idx], v);
+    s_ab.lv_sum[idx] += v;
+    s_ab.lv_cnt[idx]++;
+}
+
+// The amplitude of a card's answer, two bits a word: 01, exponent, mantissa.
+// Between answers 10: the ADC was at its rail. Returns true for that
+static bool sniff14ab_level(uint8_t sym, uint8_t idx) {
     if (s_ab.lv_n == 0) {
         if (sym == 1) {
             s_ab.lv_n = 4;
             s_ab.lv = 0;
         }
-        return;
+        return sym == 2;
     }
     s_ab.lv = (s_ab.lv << 2) | sym;
     if (--s_ab.lv_n == 0) {
-        // half of |I| + |Q| over 16 samples of a square wave: 8 x its swing, in 10 bit ADC steps
-        uint32_t v = ((16 + (s_ab.lv & 0x0F)) << (s_ab.lv >> 4)) >> 4;
-        if (s_ab.lv_cnt == 0 || v < s_ab.lv_min) {
-            s_ab.lv_min = v;
+        // half of |I| + |Q| over 16 samples of a square wave
+        sniff14ab_level_add(((16 + (s_ab.lv & 0x0F)) << (s_ab.lv >> 4)) >> 4, idx);
+    }
+    return false;
+}
+
+// Is the ADC still at its rail when a card may answer, 1100 cycles after the reader?
+static RAMFUNC void sniff14ab_pinned(uint16_t w, uint8_t type, bool pinned) {
+    const bool idle = (type == SNIFF14AB_A) ? ((w >> 12) == 0x0F) : ((w & 0x0C00) == 0x0C00);
+    if (idle == false) {
+        s_ab.idle = 0;
+        return;
+    }
+    if (s_ab.idle > SNIFF14AB_ANSWER) {
+        return;
+    }
+    if (s_ab.idle++ == SNIFF14AB_ANSWER) {
+        s_ab.waits++;
+        if (pinned) {
+            s_ab.waits_pinned++;
+            LED_D_ON();
+        } else {
+            LED_D_OFF();
         }
-        s_ab.lv_max = MAX(s_ab.lv_max, v);
-        s_ab.lv_sum += v;
-        s_ab.lv_cnt++;
     }
 }
 
@@ -600,8 +632,10 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
     bool res = true;
 
     uint8_t type = SNIFF14AB_B;
+    bool pinned = false;
     if (soft) {
         type = SNIFF14AB_A;
+        pinned = (w & 1);
     } else if (((w >> 5) & 0x1F) == 0x10) {
         type = (w & 0x10) ? SNIFF14AB_A : SNIFF14AB_NONE;
     }
@@ -612,8 +646,11 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
     }
 
     if (type == SNIFF14AB_B) {
-        sniff14ab_level((w >> 6) & 0x03);
+        pinned = sniff14ab_level((w >> 6) & 0x03, 1);
         res &= sniff14ab_card_b(w);
+    }
+    if (type == SNIFF14AB_A || type == SNIFF14AB_B) {
+        sniff14ab_pinned(w, type, pinned);
     }
 
     // ---- Reader. Both types are always listened to: a polling command has to get
@@ -678,6 +715,7 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
                 sniff14ab_store_collision(a->output, a->len, start);
                 res &= LogTrace(a->output, a->len, start, start + bits * 128 + 64 + 128, a->parity, false);
                 s_ab.frames_a++;
+                sniff14ab_level_add(a->level / 7, 0);      // to the unit of the others, by simulation
             }
             s_ab.tag_active = (a->state == 2);
         }
@@ -788,9 +826,25 @@ int SniffIso14443ab(void) {
     Dbprintf("  Type B frames.......... " _YELLOW_("%u"), s_ab.frames_b);
     Dbprintf("  Type A collisions...... %u", s_ab.collisions);
     sniff14ab_print_collisions();
-    if (s_ab.lv_cnt) {
-        Dbprintf("  Type B card level...... min %u avg %u max %u ADC steps ( %u answers )",
-                 s_ab.lv_min / 8, s_ab.lv_sum / s_ab.lv_cnt / 8, s_ab.lv_max / 8, s_ab.lv_cnt);
+    for (uint8_t i = 0; i < 2; i++) {
+        if (s_ab.lv_cnt[i]) {
+            Dbprintf("  Type %c card level...... min %u avg %u max %u ADC steps ( %u answers )", 'A' + i,
+                     s_ab.lv_min[i] / 8, s_ab.lv_sum[i] / s_ab.lv_cnt[i] / 8, s_ab.lv_max[i] / 8, s_ab.lv_cnt[i]);
+        }
+    }
+    // the card frames of A and B have a level each
+    const uint32_t answers = s_ab.lv_cnt[0] + s_ab.lv_cnt[1];
+    Dbprintf("  Commands............... %u, %u with an answer", s_ab.waits, answers);
+    if (s_ab.waits_pinned * 20 > s_ab.waits) {
+        Dbprintf(_YELLOW_("  Signal too strong") ", at the limit of the ADC in %u of %u places for an answer. Move the antenna away from the reader", s_ab.waits_pinned, s_ab.waits);
+    }
+    for (uint8_t i = 0; i < 2; i++) {
+        if (s_ab.lv_cnt[i] && s_ab.lv_sum[i] / s_ab.lv_cnt[i] / 8 < SNIFF14AB_WEAK) {
+            Dbprintf(_YELLOW_("  Type %c card too weak") ", answers get lost. Move the antenna closer to the card", 'A' + i);
+        }
+    }
+    if (answers == 0 && s_ab.waits > 5) {
+        DbpString(_YELLOW_("  No card seen") ", if there was one the antenna has to be closer to it");
     }
     if (s_ab.rate_changes) {
         Dbprintf(_YELLOW_("  Higher bit rates asked for %u times, not followed"), s_ab.rate_changes);
