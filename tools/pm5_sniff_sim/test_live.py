@@ -310,7 +310,7 @@ int main(void) {
             text, _ = client(Device(caps, wire(1, signal=signal)[0]), 'hf abc sniff --live', d)
             result(name, words in text if words else 'too' not in text)
         text, _ = client(Device(caps, wire(1, more=3)[0]), 'hf abc sniff --live; hf abc list -1', d)
-        result('reader field is told', '5200 mV' in text and len(lines(text)) == 2 * n)
+        result('reader field is told', 'Reader field is on' in text and 'mV' not in text and len(lines(text)) == 2 * n)
         text, _ = client(Device(caps, one), 'hf abc sniff -f ' + file, d)
         result('--file without --live', 'This needs' in text)
 

@@ -50,7 +50,6 @@ static struct {
     uint32_t pinned_seen;
     uint8_t level[2];       // the latest
     bool field;             // of the reader
-    uint32_t field_mv;
     uint64_t field_at;      // when it came or went
     uint8_t *data;
     uint32_t len;
@@ -97,7 +96,6 @@ void sniff_live_packet(const PacketResponseNG *resp) {
                     gs_live.field_at = msclock();
                 }
                 gs_live.field = on;
-                gs_live.field_mv = (c.level & ~SNIFF_FIELD_ON) * 10;
             }
         }
 
@@ -152,7 +150,6 @@ int sniff_live_start(sniff_live_state_t *s, uint8_t protocol, const sniff_live_o
     gs_live.pinned_seen = 0;
     memset(gs_live.level, 0, sizeof(gs_live.level));
     gs_live.field = false;
-    gs_live.field_mv = 0;
     gs_live.field_at = 0;
     gs_live.len = 0;
     pthread_mutex_unlock(&gs_live.mutex);
@@ -232,16 +229,12 @@ static void tell_signal(sniff_live_state_t *s, uint32_t waits, uint32_t pinned, 
     }
 }
 
-static void tell_field(sniff_live_state_t *s, bool on, uint32_t mv, uint64_t at) {
+static void tell_field(sniff_live_state_t *s, bool on, uint64_t at) {
     if (on == s->field || ((s->polls || s->held) && msclock() - at < FIELD_MS)) {
         return;
     }
     tell_polls(s, true);
-    if (on) {
-        PrintAndLogEx(INFO, "Reader field is " _GREEN_("on") ", %u mV at the antenna", mv);
-    } else {
-        PrintAndLogEx(INFO, "Reader field is " _YELLOW_("off"));
-    }
+    PrintAndLogEx(INFO, "Reader field is %s", on ? _GREEN_("on") : _YELLOW_("off"));
     s->field = on;
 }
 
@@ -260,7 +253,6 @@ int sniff_live_print(sniff_live_state_t *s) {
     uint8_t level[2];
     memcpy(level, gs_live.level, sizeof(level));
     const bool field = gs_live.field;
-    const uint32_t field_mv = gs_live.field_mv;
     const uint64_t field_at = gs_live.field_at;
     bool ok = (gs_live.no_memory == false);
     if (gs_live.len) {
@@ -315,7 +307,7 @@ int sniff_live_print(sniff_live_state_t *s) {
     tell_polls(s, false);
     tell_signal(s, waits, pinned, level);
     if (lines) {
-        tell_field(s, field, field_mv, field_at);
+        tell_field(s, field, field_at);
     }
     return (lines == 0) ? 1 : 0;
 }

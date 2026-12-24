@@ -17,7 +17,8 @@
 //
 // The ADC of the processor measures the voltage of the antenna, beside the one of the FPGA that the frames
 // come from. A conversion takes some 20 us, the strongest of 16 counts: the pauses of a type A reader and the
-// modulation of the others are much shorter than that and no change of the field.
+// modulation of the others are much shorter than that and no change of the field. How strong a field is
+// cannot be told from it: the voltage depends on the place and the tuning of the antenna as well.
 //-----------------------------------------------------------------------------
 #include "sniff_field.h"
 
@@ -30,8 +31,6 @@
 #define SAMPLES         16
 #define ON_MV           1000    // more than an antenna without a field
 #define OFF_MV          700     // some room between the two
-#define STEP_MV         200     // a change of the strength is this and an eighth of it
-#define STEP_TIME       135600  // 10 ms between two of them, a hand moves slowly
 #define CHANGES         32
 
 static struct {
@@ -40,11 +39,8 @@ static struct {
     uint16_t top;           // strongest of them
     bool known;
     bool on;
-    uint32_t mv;            // told last
-    uint32_t told;
+    uint32_t went_on;
     uint32_t went_off;
-    uint32_t min;           // while it is on
-    uint32_t max;
     sniff_field_change_t change[CHANGES];
     uint8_t first;
     uint8_t count;
@@ -61,8 +57,6 @@ static void field_tell(uint32_t mv) {
     }
     c->time = s_field.begin;
     c->level = (uint16_t)MIN(mv / 10, SNIFF_FIELD_ON - 1) | (s_field.on ? SNIFF_FIELD_ON : 0);
-    s_field.mv = mv;
-    s_field.told = s_field.begin;
 }
 
 void SniffFieldStart(void) {
@@ -88,19 +82,11 @@ RAMFUNC void SniffFieldWatch(uint32_t now) {
 
     const uint32_t mv = AdcRssiDataToMilliVolt(s_field.top, ADC_RSSI_CH_HF);
     const bool on = mv >= (s_field.on ? OFF_MV : ON_MV);
-    if (on) {
-        s_field.min = s_field.min ? MIN(s_field.min, mv) : mv;
-        s_field.max = MAX(s_field.max, mv);
-    }
     if (s_field.known == false || on != s_field.on) {
+        s_field.went_on += on;
         s_field.went_off += (s_field.known && on == false);
         s_field.known = true;
         s_field.on = on;
-        field_tell(mv);
-        return;
-    }
-    const uint32_t step = (mv > s_field.mv) ? mv - s_field.mv : s_field.mv - mv;
-    if (on && step > STEP_MV + s_field.mv / 8 && s_field.begin - s_field.told > STEP_TIME) {
         field_tell(mv);
     }
 }
@@ -127,9 +113,9 @@ uint32_t SniffFieldTake(uint8_t *to, uint32_t max) {
 }
 
 void SniffFieldPrint(void) {
-    if (s_field.max == 0) {
+    if (s_field.went_on == 0) {
         Dbprintf("  Reader field........... " _YELLOW_("none"));
         return;
     }
-    Dbprintf("  Reader field........... min %u max %u mV at the antenna, off %u times", s_field.min, s_field.max, s_field.went_off);
+    Dbprintf("  Reader field........... on %u times, off %u times", s_field.went_on, s_field.went_off);
 }
