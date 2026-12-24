@@ -18,8 +18,9 @@
 // Sends the trace of a running sniff to the host
 //
 // LogTrace() goes on as ever, the records are read from the trace memory and leave in response packets,
-// one USB packet of 64 bytes at a time and only when the endpoint is free. When nearly all of it is out
-// and the memory is half full the trace starts over at its beginning. If the host is too slow the memory gets
+// 64 bytes at a time and only when they can go: USB takes them as a packet when the endpoint is free. For BLE and
+// Wi-Fi they are put together to a frame, which goes to the module by DMA when it has room. When nearly all of it is out
+// and the memory is half full, or when it gets full, what is left moves to its beginning. If the host is too slow the memory gets
 // full: then frames are lost and counted, the sniff itself goes on.
 //-----------------------------------------------------------------------------
 #include "sniff_live.h"
@@ -27,18 +28,23 @@
 #include <string.h>
 
 #include "BigBuf.h"
+#ifdef WITH_BWM_FORWARD
+#include "bwm_forward.h"
+#endif
 #include "cmd.h"
 #include "pm3_cmd.h"
 #include "proxmark3_arm.h"
 #include "ticks_apis.h"
 #include "usb_cdc_apis.h"
 
-#define USB_PACKET      64
-#define DATA_MAX        (PM3_CMD_DATA_SIZE - sizeof(sniff_live_t) - 1)
+#define CHUNK           64      // a USB packet
+#define DATA_MAX(size)  ((size) - sizeof(sniff_live_t) - 1)
 #define ENOUGH          1024    // bytes that go at once, less of them
 #define DELAY_MS        20      // after this time
-#define MOVE_MAX        2048    // bytes not sent yet that move to the start of the memory, some microseconds
+#define DELAY_AIR_MS    100     // a frame costs more there
+#define MOVE_MAX        2048    // bytes that move to the start of the memory at once, some microseconds
 #define STUCK_MS        500     // at the end: the host takes nothing any more
+#define STUCK_AIR_MS    (BWM_FC_IDLE_RESET_MS + 3500)   // it goes on after lost acknowledgements, the module gives up after 3 s
 
 typedef struct {
     PacketResponseNGPreamble pre;
@@ -48,13 +54,16 @@ typedef struct {
 static struct {
     live_head_t head;
     uint16_t cmd;
+    bool air;               // BLE or Wi-Fi, not USB
     void (*signal)(sniff_signal_t *);
     const uint8_t *data;
     uint32_t data_end;      // of the packet: head, data, a byte if needed, postamble
     uint32_t end;
     uint32_t at;            // sent so far, end when there is no packet
-    bool loaded;            // 64 bytes wait for the endpoint
+    bool loaded;            // USB: 64 bytes wait for the endpoint, air: the frame has begun
     uint32_t sent;          // of the trace
+    bool moving;            // the rest goes to the start of the memory, piece by piece
+    uint32_t moved;
     uint32_t seq;
     uint32_t lost;
     uint32_t last;          // time of the last packet
@@ -64,11 +73,12 @@ static struct {
 // whole records from `sent` on, that fit in a packet
 static uint32_t records(uint32_t pending) {
     const uint8_t *p = BigBuf_get_addr() + s_live.sent;
+    const uint32_t max = s_live.air ? DATA_MAX(PM3_FPC_MAX_DATA) : DATA_MAX(PM3_CMD_DATA_SIZE);
     uint32_t n = 0;
     while (n < pending) {
         const tracelog_hdr_t *hdr = (const tracelog_hdr_t *)(p + n);
         const uint32_t len = TRACELOG_HDR_LEN + hdr->data_len + TRACELOG_PARITY_LEN(hdr);
-        if (n + len > DATA_MAX) {
+        if (n + len > max) {
             break;
         }
         n += len;
@@ -80,8 +90,8 @@ static void packet(uint32_t len) {
     live_head_t *h = &s_live.head;
     s_live.data = BigBuf_get_addr() + s_live.sent;
     s_live.data_end = sizeof(live_head_t) + len;
-    // a transfer ends with a packet of less than 64 bytes
-    const bool pad = ((s_live.data_end + sizeof(PacketResponseNGPostamble)) % USB_PACKET) == 0;
+    // a USB transfer ends with a packet of less than 64 bytes
+    const bool pad = (s_live.air == false) && ((s_live.data_end + sizeof(PacketResponseNGPostamble)) % CHUNK) == 0;
     s_live.end = s_live.data_end + pad + sizeof(PacketResponseNGPostamble);
     s_live.at = 0;
 
@@ -116,35 +126,71 @@ static uint8_t byte_at(uint32_t i) {
     return 0;
 }
 
+static bool send_usb(void) {
+    const uint32_t n = MIN(CHUNK, s_live.end - s_live.at);
+    if (s_live.loaded == false) {
+        for (uint32_t i = 0; i < n; i++) {
+            async_usb_write_pushByte(byte_at(s_live.at + i));
+        }
+        s_live.loaded = true;
+    }
+    if (async_usb_write_requestWrite() == false) {
+        return false;
+    }
+    s_live.loaded = false;
+    s_live.at += n;
+    return true;
+}
+
+static bool send_air(void) {
+#ifdef WITH_BWM_FORWARD
+    if (s_live.loaded == false) {
+        s_live.loaded = bwm_fwd_begin(s_live.end);
+        return s_live.loaded;
+    }
+    uint8_t chunk[CHUNK];
+    const uint32_t n = MIN(CHUNK, s_live.end - s_live.at);
+    for (uint32_t i = 0; i < n; i++) {
+        chunk[i] = byte_at(s_live.at + i);
+    }
+    bwm_fwd_add(chunk, n);
+    s_live.at += n;
+    s_live.loaded = s_live.at < s_live.end;
+#endif
+    return true;
+}
+
 // True if something happened
 static bool pump(bool flush) {
     if (s_live.at < s_live.end) {
-        if (s_live.loaded == false) {
-            const uint32_t n = MIN(USB_PACKET, s_live.end - s_live.at);
-            for (uint32_t i = 0; i < n; i++) {
-                async_usb_write_pushByte(byte_at(s_live.at + i));
-            }
-            s_live.loaded = true;
-        }
-        if (async_usb_write_requestWrite() == false) {
-            return false;
-        }
-        s_live.loaded = false;
-        s_live.at = MIN(s_live.at + USB_PACKET, s_live.end);
-        return true;
+        return s_live.air ? send_air() : send_usb();
     }
 
-    const uint32_t pending = BigBuf_get_traceLen() - s_live.sent;
-    if (s_live.sent > BigBuf_max_traceLen() / 2 && pending <= MOVE_MAX) {
-        memmove(BigBuf_get_addr(), BigBuf_get_addr() + s_live.sent, pending);
-        set_tracelen(pending);
-        s_live.sent = 0;
-        s_live.restarted = true;
+    const uint32_t used = BigBuf_get_traceLen();
+    const uint32_t pending = used - s_live.sent;
+    if (s_live.moving) {
+        // records that came meanwhile are at the end of it
+        const uint32_t n = MIN(MOVE_MAX, pending - s_live.moved);
+        memmove(BigBuf_get_addr() + s_live.moved, BigBuf_get_addr() + s_live.sent + s_live.moved, n);
+        s_live.moved += n;
+        if (s_live.moved == pending) {
+            set_tracelen(pending);
+            s_live.sent = 0;
+            s_live.moving = false;
+            s_live.restarted = true;
+        }
+        return true;
+    }
+    const uint32_t size = BigBuf_max_traceLen();
+    if ((s_live.sent > size / 2 && pending <= MOVE_MAX) || (s_live.sent > size / 8 && used > size - size / 8)) {
+        s_live.moving = true;
+        s_live.moved = 0;
+        return true;
     }
     if (pending == 0) {
         return false;
     }
-    if (flush == false && pending < ENOUGH && GetTickCountDelta(s_live.last) < DELAY_MS) {
+    if (flush == false && pending < ENOUGH && GetTickCountDelta(s_live.last) < (s_live.air ? DELAY_AIR_MS : DELAY_MS)) {
         return false;
     }
     packet(records(pending));
@@ -153,7 +199,10 @@ static bool pump(bool flush) {
 
 bool SniffLiveStart(uint16_t cmd, void (*signal)(sniff_signal_t *)) {
     memset(&s_live, 0, sizeof(s_live));
-    if (g_reply_via_usb == false || g_reply_via_fpc || async_usb_write_start() != PM3_SUCCESS) {
+#ifdef WITH_BWM_FORWARD
+    s_live.air = g_reply_via_fpc;
+#endif
+    if (s_live.air == false && (g_reply_via_usb == false || g_reply_via_fpc || async_usb_write_start() != PM3_SUCCESS)) {
         return false;
     }
     s_live.cmd = cmd;
@@ -173,26 +222,60 @@ void SniffLiveLost(void) {
     set_tracing(true);
 }
 
+// At the end: ms without a sign of the host
+static bool stuck(uint32_t start) {
+#ifdef WITH_BWM_FORWARD
+    if (s_live.air) {
+        return GetTickCountDelta(start) > STUCK_AIR_MS;
+    }
+#endif
+    return GetTickCountDelta(start) > STUCK_MS;
+}
+
+// USB takes a packet when the host reads. The module takes some whether or not it is alive, its answers count
+static bool progress(bool pumped) {
+#ifdef WITH_BWM_FORWARD
+    if (s_live.air) {
+        static uint32_t answers;
+        bwm_fc_stats_t fc;
+        bwm_fwd_fc_stats(&fc);
+        const bool more = answers != fc.acks + fc.errors;
+        answers = fc.acks + fc.errors;
+        return more;
+    }
+#endif
+    return pumped;
+}
+
 void SniffLiveStop(void) {
     uint32_t start = GetTickCount();
+    bool last = s_live.air;     // the module can drop a frame, one more tells the client that it is missing
     for (;;) {
         WDT_HIT();
-        if (pump(true)) {
+        const bool pumped = pump(true);
+        if (progress(pumped)) {
             start = GetTickCount();
+        }
+        if (pumped) {
             continue;
         }
         if (s_live.at == s_live.end && BigBuf_get_traceLen() == s_live.sent) {
-            if (s_live.head.live.lost == s_live.lost) {
+            if (s_live.head.live.lost == s_live.lost && last == false) {
                 break;
             }
+            last = false;
             packet(0);      // for the count
         }
-        if (GetTickCountDelta(start) > STUCK_MS) {
-            async_usb_write_discard();
+        if (stuck(start)) {
+            if (s_live.air == false) {
+                async_usb_write_discard();
+            }
             break;
         }
     }
-    async_usb_write_stop();
+    if (s_live.air == false) {
+        async_usb_write_stop();
+    }
     // the client has all of it, half a trace would only mislead
     if (s_live.restarted) {
         clear_trace();

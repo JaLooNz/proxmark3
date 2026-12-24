@@ -45,7 +45,7 @@ int hf_14ab_sniff(const char *Cmd, bool felica, const char *group) {
              felica ? ", B and FeliCa" : " and B", felica ? " FeliCa frames at 212 / 424 kbit/s are, each on its own." : "", group, group);
     snprintf(example, sizeof(example),
              "%s\n"
-             "%s --live           -> show the frames as they come, USB only\n"
+             "%s --live           -> show the frames as they come\n"
              "%s --live --us -f mysniff    -> times in us, and a file that has all of it whatever happens",
              name, name, name);
 

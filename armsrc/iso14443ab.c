@@ -1093,7 +1093,7 @@ int SniffIso14443ab(bool felica, bool live) {
     }
 
     if (live && SniffLiveStart(CMD_HF_ISO14443AB_LIVE, sniff14ab_signal) == false) {
-        DbpString(_YELLOW_("Live frames need USB") ", they come at the end");
+        DbpString(_YELLOW_("Live frames need USB, BLE or Wi-Fi") ", they come at the end");
         live = false;
     }
 

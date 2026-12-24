@@ -40,6 +40,10 @@
 // SSC already owns DMA1 channel 1 (see fpga_hw_at32.c); UART4 RX uses channel 2.
 #define BWM_DMA_CHANNEL     DMA1_CHANNEL2
 #define BWM_DMA_MUX_CHANNEL DMA1MUX_CHANNEL2
+// Channel 3 is the CEP's. TX by DMA only for bwm_uart_write_start()
+#define BWM_TX_DMA_CHANNEL      DMA1_CHANNEL4
+#define BWM_TX_DMA_MUX_CHANNEL  DMA1MUX_CHANNEL4
+#define BWM_TX_DMA_DONE         DMA1_FDT4_FLAG
 
 // Power-of-two so head/tail wrap with a mask. DMA target buffer.
 // Must comfortably exceed one full forward frame or the DMA laps the reader.
@@ -61,12 +65,49 @@ static volatile uint32_t s_last_traffic_tick = 0;
 static volatile bool     s_tx_ever = false;      // nothing sent yet: the tick above means nothing
 static volatile uint32_t s_last_rx_tick = 0;     // last bwm_uart_read() that took bytes, for bwm_uart_rx_quiet()
 
+// 0x55 = five rising edges per byte; the ESP wakes after three.
+static const uint8_t s_wake[4] = { 0x55, 0x55, 0x55, 0x55 };
+static volatile bool     s_tx_dma = false;       // bwm_uart_write_start() is not through yet
+static volatile bool     s_waking = false;       // the preamble is out, the ESP needs a moment
+
 // Bytes the DMA controller has written so far, wrapped into the ring.
 // The channel's DTCNT counts DOWN from buffer_size and reloads to buffer_size
 // at wrap (loop mode), so head = size - remaining, always in [0, size-1].
 static inline uint16_t bwm_uart_rx_head(void) {
     return (uint16_t)((BWM_RX_RING_SZ - dma_data_number_get(BWM_DMA_CHANNEL))
                       & (BWM_RX_RING_SZ - 1));
+}
+
+static bool tx_idle(void) {
+    if (s_tx_dma) {
+        // the last byte leaves the shift register after the DMA is through
+        if (dma_flag_get(BWM_TX_DMA_DONE) == RESET || usart_flag_get(BWM_UART, USART_TDC_FLAG) == RESET) {
+            return false;
+        }
+        dma_channel_enable(BWM_TX_DMA_CHANNEL, FALSE);
+        usart_dma_transmitter_enable(BWM_UART, FALSE);
+        dma_flag_clear(BWM_TX_DMA_DONE);
+        s_tx_dma = false;
+        s_last_traffic_tick = GetTickCount();
+    }
+    return true;
+}
+
+// Before anything else uses the transmitter. 4 kB at the boot baud take 90 ms
+void bwm_uart_tx_wait(void) {
+    const uint32_t start = GetTickCount();
+    while (tx_idle() == false) {
+        if (GetTickCountDelta(start) > 200) {
+            dma_channel_enable(BWM_TX_DMA_CHANNEL, FALSE);
+            usart_dma_transmitter_enable(BWM_UART, FALSE);
+            dma_flag_clear(BWM_TX_DMA_DONE);
+            s_tx_dma = false;
+        }
+    }
+    if (s_waking) {
+        SpinDelay(BWM_UART_WAKE_SETTLE_MS);
+        s_waking = false;
+    }
 }
 
 // Bring UART4 + circular RX DMA up at `baud`. Safe to call repeatedly: on a
@@ -140,6 +181,7 @@ void bwm_uart_set_baud(uint32_t baud) {
     if (baud == 0 || baud == s_cur_baud) {
         return;
     }
+    bwm_uart_tx_wait();
     bwm_uart_configure(baud);
 }
 
@@ -151,6 +193,7 @@ void bwm_uart_clock_update(void) {
     if (s_inited == false) {
         return;
     }
+    bwm_uart_tx_wait();
     // USART_BAUDR is set with the USART disabled (AT32F435 manual 12.6.2).
     usart_enable(BWM_UART, FALSE);
     usart_init(BWM_UART, s_cur_baud, USART_DATA_8BITS, USART_STOP_1_BIT);
@@ -167,11 +210,59 @@ static void bwm_uart_write_raw(const uint8_t *data, size_t len) {
     }
 }
 
+static bool needs_wake(void) {
+    return (s_tx_ever == false) || (GetTickCountDelta(s_last_traffic_tick) > BWM_UART_IDLE_WAKE_MS);
+}
+
+void bwm_uart_write_start(const uint8_t *data, uint16_t len) {
+    dma_reset(BWM_TX_DMA_CHANNEL);
+    dma_init_type dma_init_struct;
+    dma_default_para_init(&dma_init_struct);
+    dma_init_struct.buffer_size           = len;
+    dma_init_struct.direction             = DMA_DIR_MEMORY_TO_PERIPHERAL;
+    dma_init_struct.peripheral_base_addr  = (uint32_t) & (BWM_UART->dt);
+    dma_init_struct.peripheral_inc_enable = FALSE;
+    dma_init_struct.memory_base_addr      = (uint32_t)data;
+    dma_init_struct.memory_inc_enable     = TRUE;
+    dma_init_struct.peripheral_data_width = DMA_PERIPHERAL_DATA_WIDTH_BYTE;
+    dma_init_struct.memory_data_width     = DMA_MEMORY_DATA_WIDTH_BYTE;
+    dma_init_struct.loop_mode_enable      = FALSE;
+    dma_init_struct.priority              = DMA_PRIORITY_LOW;      // it can wait, the receivers cannot
+    dma_init(BWM_TX_DMA_CHANNEL, &dma_init_struct);
+    dmamux_init(BWM_TX_DMA_MUX_CHANNEL, DMAMUX_DMAREQ_ID_UART4_TX);
+
+    // the flag is still set from the frame before, and would end this one at once
+    usart_flag_clear(BWM_UART, USART_TDC_FLAG);
+    s_last_traffic_tick = GetTickCount();
+    s_tx_ever = true;
+    s_tx_dma = true;
+    usart_dma_transmitter_enable(BWM_UART, TRUE);
+    dma_channel_enable(BWM_TX_DMA_CHANNEL, TRUE);
+}
+
+bool bwm_uart_tx_ready(void) {
+    if (tx_idle() == false) {
+        return false;
+    }
+    if (s_waking) {
+        if (GetTickCountDelta(s_last_traffic_tick) <= BWM_UART_WAKE_SETTLE_MS) {
+            return false;
+        }
+        s_waking = false;
+        return true;
+    }
+    if (needs_wake()) {
+        bwm_uart_write_start(s_wake, sizeof(s_wake));
+        s_waking = true;
+        return false;
+    }
+    return true;
+}
+
 int bwm_uart_write(const uint8_t *data, size_t len) {
-    if ((s_tx_ever == false) || (GetTickCountDelta(s_last_traffic_tick) > BWM_UART_IDLE_WAKE_MS)) {
-        // 0x55 = five rising edges per byte; the ESP wakes after three.
-        static const uint8_t wake[4] = { 0x55, 0x55, 0x55, 0x55 };
-        bwm_uart_write_raw(wake, sizeof(wake));
+    bwm_uart_tx_wait();
+    if (needs_wake()) {
+        bwm_uart_write_raw(s_wake, sizeof(s_wake));
         SpinDelay(BWM_UART_WAKE_SETTLE_MS);
     }
     bwm_uart_write_raw(data, len);

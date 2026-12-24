@@ -277,7 +277,7 @@ A wrong CRC can also be the sniffer's.
 
 `hf abc sniff --live` and `hf 14ab sniff --live` show each frame as it comes, with the annotations of the list.
 Enter or the button stops. The frames are in the client then: `hf abc list -1`, `trace save -1`, `trace check -1 -t abc`
-and `trace export -1 -t abc` work on them. A sniff may be longer than the memory of the device. USB only for now.
+and `trace export -1 -t abc` work on them. A sniff may be longer than the memory of the device. It works over USB, BLE and Wi-Fi.
 
 - A reader without a card polls all the time. Such commands without an answer are counted in one line,
   `90 polling commands without an answer`, the frames are in the client all the same. `--all` shows them.
@@ -292,12 +292,29 @@ without `--live` of the same reader have to give the same frames.
 
 - `armsrc/sniff_live.c`: whenever the decoders have caught up with the FPGA one USB packet of 64 bytes goes out, if the
   endpoint is free, nothing waits. Records are sent once there is 1 kB of them or after 20 ms, with the level of the signal. When the memory is half
-  full the trace starts over at its beginning. If the host is too slow frames are lost, counted and told; the sniff goes on.
+  full, or gets full, what is not sent yet moves to its beginning. If the host is too slow frames are lost, counted and told; the sniff goes on.
+- Over BLE and Wi-Fi the same packets go to the wireless module, `bwm_fwd_begin()` and `bwm_fwd_add()` in
+  `armsrc/bwm_forward.c`. The frame leaves by DMA (`bwm_uart_write_start()`), and only when the module has room for it, so
+  the sniffer never waits. `bwm_fwd_writebuffer_sync()`, which the other commands use, would wait for up to 1 s.
 - `client/src/snifflive.c`: the communication thread stores the frames, so a console that is slow or frozen loses none.
 - The packets are `CMD_HF_ISO14443AB_LIVE` with `sniff_live_t` and whole trace records, see `include/pm3_cmd.h`.
 - After 316 s the 32 bit time stamps start over. The list shows that, `trace check` and `trace export` count on.
 
 `tools/pm5_sniff_sim/test_live.py` tests both ends without a device: the sender against a host that is slow, stalls or
-does not read, the client against a stand-in for the device.
+does not read and against a wireless module that stalls, drops frames or answers no more, the client against a stand-in for the device.
 
-Next: one JSON line a frame to a file or a TCP port for other programs, a GUI on top of it, then Bluetooth and Wi-Fi.
+What waits while the radio stalls is in the trace memory, about 400 kB, and 11 kB in the module. A minute of a card that is read
+as fast as it goes, blocks of 256 bytes without a pause, the radio stalls for 300 ms every 3 s. Lost frames, simulated:
+
+| Speed of the link | 106 | 212 | 424 | 848 kbit/s |
+|---|---|---|---|---|
+| 140 kB/s, Wi-Fi | 0 | 0 | 0 | 0 |
+| 100 kB/s, BLE | 0 | 0 | 0 | 0 |
+| 80 kB/s, BLE, older module firmware | 0 | 0 | 0 | 13 % |
+| 50 kB/s | 0 | 0 | 0 | 43 % |
+| 20 kB/s | 0 | 11 % | 51 % | 73 % |
+
+The first three speeds are those the changelog has for the module. A phone or a PC far away gets less. Not done: smaller records. In
+this traffic they would save about 10 %, which changes little.
+
+Next: one JSON line a frame to a file or a TCP port for other programs, and a GUI on top of it.

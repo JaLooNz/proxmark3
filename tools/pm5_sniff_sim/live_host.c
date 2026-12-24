@@ -30,6 +30,7 @@
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define WDT_HIT()
 #define PM3_CMD_DATA_SIZE 4064
+#define PM3_FPC_MAX_DATA 2048
 #define PM3_SUCCESS 0
 #define PM3_REASON_UNKNOWN -1
 #define RESPONSENG_PREAMBLE_MAGIC 0x62334d50

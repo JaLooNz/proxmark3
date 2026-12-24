@@ -3,7 +3,7 @@ All notable changes to this project will be documented in this file.
 This project uses the changelog in accordance with [keepchangelog](http://keepachangelog.com/). Please use this to write notable changes, which is not the same as git commit log...
 
 ## [unreleased][unreleased]
-- Added `hf 14ab sniff --live` / `hf abc sniff --live` - PM5, shows the frames while the sniff runs, counts unanswered polling, warns of a bad signal, writes to a file
+- Added `hf 14ab sniff --live` / `hf abc sniff --live` - PM5, over USB, BLE and Wi-Fi, shows the frames while the sniff runs, counts unanswered polling, warns of a bad signal, writes to a file
 - Added `hf abc sniff` / `hf abc list` - PM5, ISO14443-A, B and FeliCa in one session, `trace check` and `trace export` with `-t abc`
 - Added `tools/pm5_sniff_sim` - signal generator and test bench for the combined PM5 sniffer, tests for `trace check`
 - Added `trace check` - ISO14443 traces against ISO/IEC 14443-3/-4 and EMV Contactless Level 1: timing, anticollision, activation, chaining, S(WTX), presence check, S(DESELECT), noise before an answer (EMD), and whether reader and card look like EMV

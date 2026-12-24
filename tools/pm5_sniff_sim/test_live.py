@@ -14,8 +14,9 @@
 #
 # See LICENSE.txt for the text of the license.
 # -----------------------------------------------------------------------------
-# Tests `hf abc sniff --live` without a device: the firmware's sender against a simulated USB host, then
-# the client against a stand-in for the device on a TCP port, with what that sender makes.
+# Tests `hf abc sniff --live` without a device: the firmware's sender against a simulated USB host and a
+# simulated wireless module, then the client against a stand-in for the device on a TCP port, with what
+# that sender makes.
 # `make` in this directory and the client first.
 #
 #   test_live.py [client]
@@ -138,6 +139,34 @@ def record(t, response, data):
     return struct.pack('<IHH', t, 1000, len(data) | response << 15) + data + parity
 
 
+def bulk(rate, n=256):
+    """a card that is read as fast as it goes at 106 kbit/s << rate"""
+    out, t = b'', 0
+    for _ in range(50):
+        for response, size, pause in ((0, 10, 3000), (1, n, 7000)):
+            d = size * 9 * (128 >> rate)
+            x = record(t, response, bytes(size))
+            out, t = out + x[:4] + struct.pack('<H', min(d, 65535)) + x[6:], t + d + pause
+    return out
+
+
+def air_source():
+    """live_air.c with the firmware's sources"""
+    forward = read('armsrc', 'bwm_forward.c')
+    forward = forward[: forward.rindex('// -----', 0, forward.index('// Runtime baud negotiation.'))]
+    source = (
+        read('armsrc', 'bwm_uart_at32.h').split('void bwm_uart_init')[0]
+        + '#endif\n'
+        + read('armsrc', 'bwm_frame.h')
+        + read('armsrc', 'bwm_forward.h')
+        + read('armsrc', 'bwm_frame.c')
+        + forward
+        + 'bool bwm_fwd_negotiate_baud(uint32_t target) { return false; }\n'
+        + read('armsrc', 'sniff_live.c')
+    )
+    return read('tools', 'pm5_sniff_sim', 'live_air.c').replace('//SOURCE', re.sub(r'#include ["<][^\n]*', '', source))
+
+
 def polling(rounds):
     """a reader without a card, then a type A and a type B card. Returns it and the lines with an answer"""
     out, t = b'', 0
@@ -170,6 +199,20 @@ def main():
         r = subprocess.run([host], capture_output=True, text=True)
         result('sender, 400 random sniffs', r.returncode == 0, r.stdout.strip().split('\n')[-1])
 
+        air = os.path.join(d, 'air')
+        include = ('-I' + os.path.join(ROOT, 'include'), '-I' + os.path.join(ROOT, 'common'))
+        cc(air_source(), air, '-O2', '-DPM5', *include)
+        r = subprocess.run([air], capture_output=True, text=True)
+        result('sender, BLE and Wi-Fi, 241 sniffs', r.returncode == 0, r.stdout.strip().split('\n')[-1])
+        blocks = os.path.join(d, 'blocks')
+        # kB/s and ms the radio stalls, every 3 s, for the fastest traffic of a minute
+        for name, rate, speed, stall in (('106, slow', 0, 20, 300), ('424, BLE', 2, 80, 1500), ('848, BLE', 3, 100, 300), ('848, Wi-Fi', 3, 140, 300)):
+            with open(blocks, 'wb') as f:
+                f.write(bulk(rate))
+            r = subprocess.run([air, blocks, blocks + '.wire', '60', str(speed), str(stall)], capture_output=True, text=True)
+            frames, lost, most, _, ok = map(int, r.stdout.split())
+            result('%s, %d kB/s' % (name, speed), ok and lost == 0, '%d frames, %d kB waited at most' % (frames, most // 1000))
+
         cc(
             '''#include <stdio.h>
 #include <stdint.h>
@@ -188,8 +231,7 @@ int main(void) {
 }''',
             os.path.join(d, 'caps'),
             '-DPM5',
-            '-I' + os.path.join(ROOT, 'include'),
-            '-I' + os.path.join(ROOT, 'common'),
+            *include,
         )
         caps = subprocess.run([os.path.join(d, 'caps')], capture_output=True).stdout
 
@@ -268,6 +310,11 @@ int main(void) {
         result('the device goes away', ended and 'Sniffing failed' in text and 'Done!' not in text)
         text, _ = client(Device(caps, one, old=True), 'hf abc sniff --live', d)
         result('firmware without live frames', 'sent no live frames' in text)
+        r = subprocess.run([air, trace, d + '/wire', '4', '80', '300'], capture_output=True, text=True)
+        with open(d + '/wire', 'rb') as f:
+            text, _ = client(Device(caps, f.read()), 'hf abc sniff --live', d)
+        frames = int(r.stdout.split()[0])
+        result('frames that came over BLE', sum('Rdr' in x or 'Tag' in x for x in lines(text)) == frames and 'lost' not in text, '%d frames' % frames)
         text, _ = client(Device(caps, one), 'hf 14ab sniff', d)
         result('without --live as before', 'Done!' in text and not lines(text))
     sys.exit(1 if bad else 0)
