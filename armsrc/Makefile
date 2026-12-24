@@ -189,7 +189,7 @@ else
     PM5_SNIFF_IMAGE =
 endif
 ifneq ($(strip $(PM5_SNIFF_IMAGE)),)
-    SRC_PM5_SNIFF += pm5_sniffimg.c iso14443ab.c iso14443ab_miller.c felica_sniff.c
+    SRC_PM5_SNIFF += pm5_sniffimg.c iso14443ab.c iso14443ab_miller.c felica_sniff.c sniff_live.c
     PM5_SNIFF_O = $(OBJDIR)/pm5_sniff_bit.o $(OBJDIR)/pm5_hf_abc_bit.o
 else
     PM5_SNIFF_O =

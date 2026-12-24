@@ -2601,8 +2601,9 @@ static void PacketReceived(PacketCommandNG *packet) {
         }
         case CMD_HF_ISO14443AB_SNIFF: {
 #if defined(PM5) && defined(PM5_SNIFF_EMBED)
-            // 1: FeliCa too
-            reply_ng(CMD_HF_ISO14443AB_SNIFF, SniffIso14443ab(packet->length && (packet->data.asBytes[0] & 0x01)), NULL, 0);
+            const uint8_t flags = packet->length ? packet->data.asBytes[0] : 0;
+            const int res = SniffIso14443ab(flags & SNIFF_14443AB_FELICA, flags & SNIFF_14443AB_LIVE);
+            reply_ng(CMD_HF_ISO14443AB_SNIFF, res, NULL, 0);
             // the image from the FPGA's flash back once the client has the reply
             Pm5SniffImgRestore();
 #else

@@ -24,7 +24,8 @@
 
 #if defined(PM5) && defined(PM5_SNIFF_EMBED)
 // felica: also FeliCa at 212 and 424 kbit/s
-int SniffIso14443ab(bool felica);
+// live: the frames go to the client while it runs
+int SniffIso14443ab(bool felica, bool live);
 #endif
 
 #endif

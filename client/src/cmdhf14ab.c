@@ -21,6 +21,8 @@
 #include "cmdparser.h"
 #include "cmdtrace.h"
 #include "comms.h"
+#include "protocols.h"
+#include "snifflive.h"
 #include "pm3_cmd.h"
 #include "ui.h"
 #include "util_posix.h"
@@ -32,18 +34,37 @@ static int CmdHF14ABList(const char *Cmd) {
     return CmdTraceListAlias(Cmd, "hf 14ab", "14ab -c");
 }
 
-int hf_14ab_sniff(uint8_t flags, const char *group) {
+int hf_14ab_sniff(bool felica, bool live, const char *group) {
+    uint8_t flags = (felica ? SNIFF_14443AB_FELICA : 0) | (live ? SNIFF_14443AB_LIVE : 0);
     PacketResponseNG resp;
     clearCommandBuffer();
     SendCommandNG(CMD_HF_ISO14443AB_SNIFF, &flags, sizeof(flags));
 
     PrintAndLogEx(INFO, "Press " _GREEN_("pm3 button") " or " _GREEN_("<Enter>") " to abort sniffing");
 
-    while (WaitForResponseTimeout(CMD_HF_ISO14443AB_SNIFF, &resp, 500) == false) {
-        if (kbd_enter_pressed()) {
-            SendCommandNG(CMD_BREAK_LOOP, NULL, 0);
-            WaitForResponse(CMD_HF_ISO14443AB_SNIFF, &resp);
+    sniff_live_state_t s;
+    if (live) {
+        sniff_live_start(&s, felica ? PROTO_ABC : PROTO_14443AB);
+    }
+
+    bool stopping = false;
+    bool more = false;          // lines to print
+    for (;;) {
+        if (IsCommunicationThreadDead()) {
+            resp.status = PM3_EIO;
             break;
+        }
+        if (WaitForResponseTimeoutW(CMD_HF_ISO14443AB_SNIFF, &resp, more ? 0 : (live ? 50 : 500), false)) {
+            break;
+        }
+        const int res = live ? sniff_live_print(&s) : 0;
+        more = (res == 1);
+        if (stopping == false && (res == PM3_EMALLOC || kbd_enter_pressed())) {
+            if (res == PM3_EMALLOC) {
+                PrintAndLogEx(FAILED, "Out of memory");
+            }
+            SendCommandNG(CMD_BREAK_LOOP, NULL, 0);
+            stopping = true;
         }
     }
 
@@ -51,9 +72,15 @@ int hf_14ab_sniff(uint8_t flags, const char *group) {
         PrintAndLogEx(FAILED, "Not supported by this device, its firmware or its FPGA image");
         return resp.status;
     }
+    if (live) {
+        sniff_live_end(&s, resp.status == PM3_SUCCESS, group);
+    }
     if (resp.status != PM3_SUCCESS) {
         PrintAndLogEx(FAILED, "Sniffing failed ( %d )", resp.status);
         return resp.status;
+    }
+    if (live) {
+        return PM3_SUCCESS;
     }
 
     PrintAndLogEx(INFO, "Done!");
@@ -69,16 +96,19 @@ static int CmdHF14ABSniff(const char *Cmd) {
                   "The card side follows the last polling command: REQA / WUPA / VASUP-A or\n"
                   "REQB / WUPB / VASUP-B. Nothing is recorded before the first one.\n"
                   "Use `hf 14ab list` to view collected data.",
-                  "hf 14ab sniff"
+                  "hf 14ab sniff\n"
+                  "hf 14ab sniff --live     -> show the frames as they come, USB only"
                  );
     void *argtable[] = {
         arg_param_begin,
+        arg_lit0("l", "live", "show the frames as they come, and keep them in the client"),
         arg_param_end
     };
     CLIExecWithReturn(ctx, Cmd, argtable, true);
+    const bool live = arg_get_lit(ctx, 1);
     CLIParserFree(ctx);
 
-    return hf_14ab_sniff(0, "hf 14ab");
+    return hf_14ab_sniff(false, live, "hf 14ab");
 }
 
 static command_t CommandTable[] = {

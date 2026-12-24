@@ -1852,6 +1852,44 @@ static int CmdTraceSave(const char *Cmd) {
     return res;
 }
 
+static void print_columns(const char *col5) {
+    PrintAndLogEx(NORMAL, "      Start |        End | Src | Data (! denotes parity error)                                           | %s | Annotation", col5);
+    PrintAndLogEx(NORMAL, "------------+------------+-----+-------------------------------------------------------------------------+-----+--------------------");
+}
+
+bool AppendTraceBuffer(const uint8_t *records, uint32_t len) {
+    // the size of the memory follows from the length, in steps
+    const uint32_t step = 1 << 20;
+    const uint32_t have = (gs_traceLen + step - 1) / step;
+    const uint32_t need = (gs_traceLen + len + step - 1) / step;
+    if (need != have || gs_trace == NULL) {
+        uint8_t *p = realloc(gs_trace, (size_t)MAX(need, 1) * step);
+        if (p == NULL) {
+            return false;
+        }
+        gs_trace = p;
+    }
+    memcpy(gs_trace + gs_traceLen, records, len);
+    gs_traceLen += len;
+    return true;
+}
+
+void PrintTraceStart(uint8_t protocol) {
+    gs_14ab_protocol = ISO_14443A;
+    gs_topaz_14a_exchange = false;
+    annotateFelica_init();
+    PrintAndLogEx(INFO, _YELLOW_("ISO14443A / ISO14443B%s") " - all times are in carrier periods (1/13.56MHz)", (protocol == PROTO_ABC) ? " / FeliCa" : "");
+    PrintAndLogEx(NORMAL, "");
+    print_columns("CRC");
+}
+
+uint32_t PrintTraceRecords(uint32_t tracepos, uint32_t max, uint8_t protocol) {
+    while (max-- && tracepos < gs_traceLen) {
+        tracepos = printTraceLine(tracepos, gs_traceLen, gs_trace, protocol, false, true, NULL, false, NULL, 0);
+    }
+    return tracepos;
+}
+
 int CmdTraceListAlias(const char *Cmd, const char *alias, const char *protocol) {
     CLIParserContext *ctx;
     char desc[500] = {0};
@@ -2198,8 +2236,7 @@ int CmdTraceList(const char *Cmd) {
             col5 = "Bit";
         }
 
-        PrintAndLogEx(NORMAL, "      Start |        End | Src | Data (! denotes parity error)                                           | %s | Annotation", col5);
-        PrintAndLogEx(NORMAL, "------------+------------+-----+-------------------------------------------------------------------------+-----+--------------------");
+        print_columns(col5);
 
         // clean authentication data used with the mifare classic decrypt fct,
         // and the anticollision state of the ISO14443-A checks

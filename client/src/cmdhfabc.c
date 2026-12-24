@@ -24,8 +24,6 @@
 #include "comms.h"
 #include "ui.h"
 
-#define SNIFF_FELICA    0x01    // as well, else type A and B only
-
 static int CmdHelp(const char *Cmd);
 
 static int CmdHFABCList(const char *Cmd) {
@@ -39,16 +37,19 @@ static int CmdHFABCSniff(const char *Cmd) {
                   "Type A and B as in `hf 14ab sniff`: the card side follows the last polling command.\n"
                   "FeliCa at 212 / 424 kbit/s, each frame on its own, from its sync code.\n"
                   "Use `hf abc list` to view collected data.",
-                  "hf abc sniff"
+                  "hf abc sniff\n"
+                  "hf abc sniff --live     -> show the frames as they come, USB only"
                  );
     void *argtable[] = {
         arg_param_begin,
+        arg_lit0("l", "live", "show the frames as they come, and keep them in the client"),
         arg_param_end
     };
     CLIExecWithReturn(ctx, Cmd, argtable, true);
+    const bool live = arg_get_lit(ctx, 1);
     CLIParserFree(ctx);
 
-    return hf_14ab_sniff(SNIFF_FELICA, "hf abc");
+    return hf_14ab_sniff(true, live, "hf abc");
 }
 
 static command_t CommandTable[] = {

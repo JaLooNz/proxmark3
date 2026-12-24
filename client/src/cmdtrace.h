@@ -27,4 +27,10 @@ int CmdTraceListAlias(const char *Cmd, const char *alias, const char *protocol);
 bool ImportTraceBuffer(const uint8_t *trace_src, uint32_t trace_len);
 void ClearTraceBuffer(void);
 
+// For a trace that is still growing. Append whole records, then print from tracepos on, `max` of them at most.
+// Returns the position after the last one printed. protocol: as `trace list`, one that looks at a record alone
+bool AppendTraceBuffer(const uint8_t *records, uint32_t len);
+void PrintTraceStart(uint8_t protocol);
+uint32_t PrintTraceRecords(uint32_t tracepos, uint32_t max, uint8_t protocol);
+
 #endif

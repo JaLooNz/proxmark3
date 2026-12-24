@@ -38,6 +38,7 @@
 #include "pm5_sniff_hbr.h"
 #include "pm5_sniffimg.h"
 #include "protocols.h"
+#include "sniff_live.h"
 #include "ticks_apis.h"
 #include "usb_cdc_apis.h"
 #include "usb_read_ng.h"
@@ -1018,7 +1019,7 @@ static void sniff14ab_hbr_init(uint8_t *cmd, uint8_t *cmd_par, uint8_t *resp, ui
     sniff14ab_hbr_reset();
 }
 
-int SniffIso14443ab(bool felica) {
+int SniffIso14443ab(bool felica, bool live) {
 
     LEDsoff();
 
@@ -1074,7 +1075,14 @@ int SniffIso14443ab(bool felica) {
         return PM3_EIO;
     }
 
+    if (live && SniffLiveStart(CMD_HF_ISO14443AB_LIVE) == false) {
+        DbpString(_YELLOW_("Live frames need USB") ", they come at the end");
+        live = false;
+    }
+
     int res = PM3_SUCCESS;
+    // nothing is printed before the live frames are out
+    const char *why = "";
     uint16_t *upTo = dma->buf;
     uint32_t start = GetTickCount();
     LED_A_ON();
@@ -1085,16 +1093,22 @@ int SniffIso14443ab(bool felica) {
         if (behind_by < 1) {
             // `hw fpga config` put another image into the SRAM: it sends nothing at all
             if (s_ab.words == 0 && GetTickCountDelta(start) > 500) {
-                DbpString(_RED_("No data from the FPGA") ", its image lacks the combined sniffer");
+                why = _RED_("No data from the FPGA") ", its image lacks the combined sniffer";
                 res = PM3_ENOTIMPL;
                 break;
+            }
+            if (live) {
+                SniffLivePump();
             }
             continue;
         }
 
         if (sniff14ab_word(*upTo) == false) {
-            DbpString("Trace full");
-            break;
+            if (live == false) {
+                why = "Trace full";
+                break;
+            }
+            SniffLiveLost();
         }
         upTo++;
 
@@ -1117,7 +1131,7 @@ int SniffIso14443ab(bool felica) {
                 if (BUTTON_PRESS() ||
                         ((s_ab.reader_a_active == false) && (s_ab.reader_b_active == false) && (s_ab.tag_active == false) &&
                          (usb_read_ng_has_buffered_data() || data_available_fast()) && data_available())) {
-                    DbpString("Sniff stopped");
+                    why = "Sniff stopped";
                     break;
                 }
             }
@@ -1126,6 +1140,10 @@ int SniffIso14443ab(bool felica) {
 
     FpgaDisableTracing();
     switch_off();
+    if (live) {
+        SniffLiveStop();
+    }
+    Dbprintf("%s", why);
 
     Dbprintf("  Type A frames.......... " _YELLOW_("%u"), s_ab.frames_a);
     Dbprintf("  Type B frames.......... " _YELLOW_("%u"), s_ab.frames_b);

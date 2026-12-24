@@ -132,6 +132,18 @@ typedef struct {
     PacketResponseNGPostamble foopost; // Probably not at that offset!
 } PACKED PacketResponseNGRaw;
 
+// Frames of a sniff while it runs. Whole records of the trace follow, tracelog_hdr_t, and maybe a byte
+// that is not in len
+typedef struct {
+    uint32_t seq;       // counts from 0
+    uint32_t lost;      // frames so far that did not fit in the memory, the host was too slow
+    uint16_t len;       // of the records after this
+} PACKED sniff_live_t;
+
+// flags of CMD_HF_ISO14443AB_SNIFF
+#define SNIFF_14443AB_FELICA    0x01
+#define SNIFF_14443AB_LIVE      0x02
+
 // A struct used to send sample-configs over USB
 typedef struct {
     int8_t decimation;
@@ -1850,6 +1862,8 @@ typedef struct {
 #define CMD_HF_HIDCONFIG_SIM     0x1421
 #define CMD_HF_HIDCONFIG_SNIFF   0x1422
 #define CMD_HF_ISO14443AB_SNIFF  0x1424
+// frames of a running sniff, sniff_live_t
+#define CMD_HF_ISO14443AB_LIVE   0x1425
 
 #define CMD_HF_ISO14443A_READER 0x0385
 #define CMD_HF_ISO14443A_EMV_SIMULATE 0x0386
