@@ -17,8 +17,8 @@
 //
 // The ADC of the processor measures the voltage of the antenna, beside the one of the FPGA that the frames
 // come from. A conversion takes some 20 us, the strongest of 16 counts: the pauses of a type A reader and the
-// modulation of the others are much shorter than that and no change of the field. How strong a field is
-// cannot be told from it: the voltage depends on the place and the tuning of the antenna as well.
+// modulation of the others are much shorter than that and no change of the field. The voltage depends on the
+// place and the tuning of the antenna as well: it shows steps of the field, but is no measure of its strength.
 //-----------------------------------------------------------------------------
 #include "sniff_field.h"
 
@@ -31,6 +31,8 @@
 #define SAMPLES         16
 #define ON_MV           1000    // more than an antenna without a field
 #define OFF_MV          700     // some room between the two
+#define STEP_MV         200     // a change of the strength is this and an eighth of it
+#define STEP_TIME       135600  // 10 ms between two of them, a hand moves slowly
 #define CHANGES         32
 
 static struct {
@@ -39,6 +41,8 @@ static struct {
     uint16_t top;           // strongest of them
     bool known;
     bool on;
+    uint32_t mv;            // told last
+    uint32_t told;
     uint32_t went_on;
     uint32_t went_off;
     sniff_field_change_t change[CHANGES];
@@ -57,6 +61,8 @@ static void field_tell(uint32_t mv) {
     }
     c->time = s_field.begin;
     c->level = (uint16_t)MIN(mv / 10, SNIFF_FIELD_ON - 1) | (s_field.on ? SNIFF_FIELD_ON : 0);
+    s_field.mv = mv;
+    s_field.told = s_field.begin;
 }
 
 void SniffFieldStart(void) {
@@ -87,6 +93,11 @@ RAMFUNC void SniffFieldWatch(uint32_t now) {
         s_field.went_off += (s_field.known && on == false);
         s_field.known = true;
         s_field.on = on;
+        field_tell(mv);
+        return;
+    }
+    const uint32_t step = (mv > s_field.mv) ? mv - s_field.mv : s_field.mv - mv;
+    if (on && step > STEP_MV + s_field.mv / 8 && s_field.begin - s_field.told > STEP_TIME) {
         field_tell(mv);
     }
 }

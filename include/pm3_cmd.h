@@ -152,7 +152,7 @@ typedef struct {
 // sniff_field_t and the changes, in the order of their time
 typedef struct {
     uint32_t time;      // as in the trace, carrier periods
-    uint16_t level;     // SNIFF_FIELD_ON, and the voltage of the antenna in 10 mV: to check the limits, it is no field strength
+    uint16_t level;     // SNIFF_FIELD_ON, and the voltage of the antenna in 10 mV: to compare them, it is no field strength
 } PACKED sniff_field_change_t;
 
 typedef struct {

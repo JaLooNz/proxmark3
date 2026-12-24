@@ -130,7 +130,9 @@ int main(void) {
     run("frames", modulated, 500, true);
     count(1);
     run("closer", closer, 500, true);
-    count(1);
+    if (n < 5 || n > 15 || (got[n - 1].level & 0x7FFF) < 500) {
+        bad++;
+    }
     run("edge", edge, 500, true);
     count(1);
     // the host takes nothing: the first ones stay, the last is how it is now
