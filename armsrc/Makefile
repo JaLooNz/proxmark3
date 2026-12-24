@@ -189,8 +189,8 @@ else
     PM5_SNIFF_IMAGE =
 endif
 ifneq ($(strip $(PM5_SNIFF_IMAGE)),)
-    SRC_PM5_SNIFF += pm5_sniffimg.c iso14443ab.c
-    PM5_SNIFF_O = $(OBJDIR)/pm5_sniff_bit.o $(OBJDIR)/pm5_hf_14ab_bit.o
+    SRC_PM5_SNIFF += pm5_sniffimg.c iso14443ab.c felica_sniff.c
+    PM5_SNIFF_O = $(OBJDIR)/pm5_sniff_bit.o $(OBJDIR)/pm5_hf_abc_bit.o
 else
     PM5_SNIFF_O =
 endif
@@ -383,14 +383,14 @@ $(OBJDIR)/pm5_sniff_bit.o: $(OBJDIR)/pm5_sniff.bin
 	$(info [-] GEN $@)
 	$(Q)$(CROSS_OBJCOPY) -O elf32-littlearm -I binary -B arm --rename-section .data=.rodata.pm5_sniff,alloc,load,readonly,data,contents $< $@
 
-# the combined ISO14443-A/B sniffer, `hf 14ab sniff`
-$(OBJDIR)/pm5_hf_14ab.bin: $(PM5_HF_14AB_IMAGE)
+# the combined ISO14443-A/B/FeliCa sniffer, `hf 14ab sniff` and `hf abc sniff`
+$(OBJDIR)/pm5_hf_abc.bin: $(PM5_HF_ABC_IMAGE)
 	$(info [-] GEN $@)
 	$(Q)$(CP) $< $@
 
-$(OBJDIR)/pm5_hf_14ab_bit.o: $(OBJDIR)/pm5_hf_14ab.bin
+$(OBJDIR)/pm5_hf_abc_bit.o: $(OBJDIR)/pm5_hf_abc.bin
 	$(info [-] GEN $@)
-	$(Q)$(CROSS_OBJCOPY) -O elf32-littlearm -I binary -B arm --rename-section .data=.rodata.pm5_hf_14ab,alloc,load,readonly,data,contents $< $@
+	$(Q)$(CROSS_OBJCOPY) -O elf32-littlearm -I binary -B arm --rename-section .data=.rodata.pm5_hf_abc,alloc,load,readonly,data,contents $< $@
 
 $(FPGA_COMPRESSOR):
 	$(error [!] MISSING $@ => To build it, go the root of the repo and do "make $(notdir $@)")

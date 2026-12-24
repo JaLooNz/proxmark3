@@ -109,7 +109,7 @@ fpga/*.fs
 fpga/fpga_pm5.sha512.txt
 # the PM5 14a sniffer image, embedded in the ARM image
 !fpga/fpga_pm5_sniff14a.bin
-!fpga/fpga_pm5_hf_14ab.bin
+!fpga/fpga_pm5_hf_abc.bin
 
 # offcial dumps folder
 dumps/*
@@ -162,4 +162,4 @@ CLAUDE.md
 # local work folder
 WORK/
 fpga/fpga_pm5_sniff14a.sha512.txt
-fpga/fpga_pm5_hf_14ab.sha512.txt
+fpga/fpga_pm5_hf_abc.sha512.txt

@@ -30,6 +30,7 @@
 #include "commonutil.h"
 #include "crc16.h"
 #include "dbprint.h"
+#include "felica_sniff.h"
 #include "fpga_apis.h"
 #include "fpga_loader.h"
 #include "iso14443a.h"
@@ -52,6 +53,7 @@
 #define SNIFF14AB_NONE    0
 #define SNIFF14AB_A       1
 #define SNIFF14AB_B       2
+#define SNIFF14AB_C       3     // FeliCa, felica_sniff.c
 
 // carrier cycles
 #define SNIFF14AB_WORD    64
@@ -157,6 +159,7 @@ static struct {
     sniff14ab_coll_t coll[SNIFF14AB_COLL_MAX];
     uint8_t mask[SNIFF14AB_COLL_BYTES];     // of the answer being received
     uint16_t prev;          // word before this one
+    felica_sniff_t fel;
     uint8_t type;
     bool tag_active;
     bool reader_a_active;
@@ -772,6 +775,12 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
         tag_a = q5 & 0x0F;
     }
 
+    if (hbr == false && (w & 0x0300) == 0x0100) {
+        type = SNIFF14AB_C;
+        res &= FelicaSniffWord(&s_ab.fel, w, s_ab.words * SNIFF14AB_WORD);
+        s_ab.tag_active = s_ab.fel.active;
+    }
+
     // the FPGA switched. SNIFF14AB_NONE only comes before the first polling command
     if (type != s_ab.type && type != SNIFF14AB_NONE) {
         sniff14ab_select(type);
@@ -923,12 +932,12 @@ static void sniff14ab_hbr_init(uint8_t *cmd, uint8_t *cmd_par, uint8_t *resp, ui
     sniff14ab_hbr_reset();
 }
 
-int SniffIso14443ab(void) {
+int SniffIso14443ab(bool felica) {
 
     LEDsoff();
 
     if (Pm5SniffImgLoadAB() == false) {
-        DbpString(_RED_("The combined A/B sniffer FPGA image did not load"));
+        DbpString(_RED_("The combined sniffer FPGA image did not load"));
         return PM3_EIO;
     }
     Pm5SniffImgKeep(true);
@@ -945,6 +954,7 @@ int SniffIso14443ab(void) {
     uint8_t *resp_a = BigBuf_calloc(MAX_FRAME_SIZE);
     uint8_t *resp_a_par = BigBuf_calloc(MAX_PARITY_SIZE);
     uint8_t *cmd_b = BigBuf_calloc(MAX_FRAME_SIZE);
+    uint8_t *frame_c = BigBuf_calloc(FELICA_SNIFF_MAX);
     // above 106 kbit/s: the 106 decoders run on for the next polling command, with their own buffers
     uint8_t *hbr_cmd = BigBuf_calloc(MAX_FRAME_SIZE);
     uint8_t *hbr_par = BigBuf_calloc(MAX_PARITY_SIZE);
@@ -953,7 +963,7 @@ int SniffIso14443ab(void) {
     dmabuf16_t *dma = get_dma16();
 
     if (cmd_a == NULL || cmd_a_par == NULL || resp_a == NULL || resp_a_par == NULL ||
-            cmd_b == NULL || hbr_cmd == NULL || hbr_par == NULL ||
+            cmd_b == NULL || frame_c == NULL || hbr_cmd == NULL || hbr_par == NULL ||
             hbr_resp == NULL || hbr_resp_par == NULL || dma->buf == NULL) {
         if (g_dbglevel >= DBG_ERROR) DbpString("Sniff 14a/b: failed to allocate buffers");
         BigBuf_free();
@@ -964,10 +974,11 @@ int SniffIso14443ab(void) {
     Uart14aInit(cmd_a, MAX_FRAME_SIZE, cmd_a_par);
     Demod14aInit(resp_a, MAX_FRAME_SIZE, resp_a_par);
     s_ab.ub.output = cmd_b;
+    FelicaSniffInit(&s_ab.fel, frame_c);
     sniff14ab_hbr_init(hbr_cmd, hbr_par, hbr_resp, hbr_resp_par);
 
     SetAdcMuxFor(ADC_MUXSEL_HIPKD);
-    FpgaWriteConfWord(FPGA_MAJOR_MODE_HF_ISO14443AB);
+    FpgaWriteConfWord(FPGA_MAJOR_MODE_HF_ISO14443AB | (felica ? FPGA_HF_ISO14443AB_FELICA : 0));
     SpinDelay(50);
     FpgaSetupSsc(FPGA_MAJOR_MODE_HF_ISO14443AB);
 
@@ -988,7 +999,7 @@ int SniffIso14443ab(void) {
         if (behind_by < 1) {
             // `hw fpga config` put another image into the SRAM: it sends nothing at all
             if (s_ab.words == 0 && GetTickCountDelta(start) > 500) {
-                DbpString(_RED_("No data from the FPGA") ", its image lacks the combined A/B sniffer");
+                DbpString(_RED_("No data from the FPGA") ", its image lacks the combined sniffer");
                 res = PM3_ENOTIMPL;
                 break;
             }
@@ -1032,6 +1043,12 @@ int SniffIso14443ab(void) {
 
     Dbprintf("  Type A frames.......... " _YELLOW_("%u"), s_ab.frames_a);
     Dbprintf("  Type B frames.......... " _YELLOW_("%u"), s_ab.frames_b);
+    if (felica) {
+        Dbprintf("  FeliCa frames.......... " _YELLOW_("%u") " ( %u of cards, %u at 424 kbit/s )", s_ab.fel.frames, s_ab.fel.cards, s_ab.fel.frames_fast);
+        if (s_ab.fel.cut) {
+            Dbprintf("  FeliCa frames cut...... %u", s_ab.fel.cut);
+        }
+    }
     Dbprintf("  Type A collisions...... %u", s_ab.collisions);
     sniff14ab_print_collisions();
     Dbprintf("  Bit rate changes....... %u", s_ab.rate_changes);

@@ -308,7 +308,7 @@ endif
 # define goes in PLATFORM_DEFS, so switching it cleans the firmware build.
 ifeq ($(PLATFORM),PM5)
     PM5_SNIFF_IMAGE ?= ../fpga/fpga_pm5_sniff14a.bin
-    PM5_HF_14AB_IMAGE ?= ../fpga/fpga_pm5_hf_14ab.bin
+    PM5_HF_ABC_IMAGE ?= ../fpga/fpga_pm5_hf_abc.bin
     ifneq ($(strip $(PM5_SNIFF_IMAGE)),)
         PLATFORM_DEFS += -DPM5_SNIFF_EMBED
     endif
@@ -442,7 +442,7 @@ export PLATFORM_DEFS_INFO_STANDALONE
 export PLATFORM_CHANGED
 export FPGA_BITSTREAMS
 export PM5_SNIFF_IMAGE
-export PM5_HF_14AB_IMAGE
+export PM5_HF_ABC_IMAGE
 
 $(info ===================================================================)
 $(info Version info:      $(shell tools/mkversion.sh --short 2>/dev/null || ../tools/mkversion.sh --short 2>/dev/null))

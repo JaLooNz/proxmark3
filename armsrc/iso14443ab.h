@@ -23,7 +23,8 @@
 #include "common.h"
 
 #if defined(PM5) && defined(PM5_SNIFF_EMBED)
-int SniffIso14443ab(void);
+// felica: also FeliCa at 212 and 424 kbit/s
+int SniffIso14443ab(bool felica);
 #endif
 
 #endif

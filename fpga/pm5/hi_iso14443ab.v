@@ -15,7 +15,7 @@
 //-----------------------------------------------------------------------------
 //
 // Combined ISO14443-A / ISO14443-B sniffer (PM5 only), the protocol side. The
-// demodulators are in hi_iso14443ab_demod.v, the image's top in fpga_pm5_hf_14ab.v
+// demodulators are in hi_iso14443ab_demod.v, the image's top in fpga_pm5_hf_abc.v
 //
 // Both reader slicers run all the time, one for the pauses of type A and one for
 // the 10% modulation of type B. The card side follows the reader: it stays silent
@@ -88,7 +88,13 @@ module hi_iso14443ab(
     output reg ssp_clk,
 
     output reg locked,
-    output reg type_b
+    output reg type_b,
+
+    // for another protocol beside these two
+    output poll,                // a polling command of type A or B
+    input other_poll,           // one of the other: type A and B let go of the card side
+    input other_on,             // the card side of the words is the other's
+    input [9:0] other_word
 );
 
 initial
@@ -439,7 +445,13 @@ begin
         locked <= 1'b1;
         type_b <= poll_b;
     end
+    else if (other_poll)
+    begin
+        locked <= 1'b0;
+        type_b <= 1'b0;
+    end
 end
+assign poll = poll_a | poll_b;
 
 ////////////////////////////////////////////////////////////////////////////////
 // To the ARM. ssp_clk = 13.56 MHz / 4, 16 bits, TI mode: ssp_frame is high
@@ -450,6 +462,7 @@ assign rd_a_level = rd_a_s | a_cap;
 
 wire [9:0] card_b;              // bits, below
 wire [15:0] word_106 = { rd_a_samples, b_smp0, b_smp1,
+                        other_on ? other_word :
                         (locked & type_b) ? card_b
                                           : {5'b10000, locked, (locked & ~tag_a_mask) ? tag_a_samples : 4'b0000} };
 
@@ -468,7 +481,7 @@ end
 always @(posedge clk)
 begin
     rt <= {rt[3:0], rate_toggle};   // the rates themselves come through 3 registers
-    if (~enable || poll_a || poll_b)
+    if (~enable || poll_a || poll_b || other_poll)
         hbr <= 1'b0;
     else if (rt[4] ^ rt[3])
         hbr <= (rate_tag != 2'd0) || (rate_rdr != 2'd0);

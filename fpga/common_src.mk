@@ -60,12 +60,13 @@ PM5_HDL += $(PM5_DIR)/fpga_pm5_lf.v
 PM5_HDL += $(PM5_DIR)/fpga_pm5_top.v
 
 # HDL of the combined ISO14443-A/B sniffer image, no other mode in it
-PM5_HF_14AB_HDL  = $(COMMON_DIR)/define.v
-PM5_HF_14AB_HDL += $(PM5_DIR)/gowin_rpll.v
-PM5_HF_14AB_HDL += $(PM5_DIR)/hi_iso14443ab_demod.v
-PM5_HF_14AB_HDL += $(PM5_DIR)/hi_iso14443ab.v
-PM5_HF_14AB_HDL += $(PM5_DIR)/fpga_pm5_hf_14ab.v
-PM5_HF_14AB_HDL += $(PM5_DIR)/fpga_pm5_top.v
+PM5_HF_ABC_HDL  = $(COMMON_DIR)/define.v
+PM5_HF_ABC_HDL += $(PM5_DIR)/gowin_rpll.v
+PM5_HF_ABC_HDL += $(PM5_DIR)/hi_iso14443ab_demod.v
+PM5_HF_ABC_HDL += $(PM5_DIR)/hi_iso14443ab.v
+PM5_HF_ABC_HDL += $(PM5_DIR)/hi_flite_sniff.v
+PM5_HF_ABC_HDL += $(PM5_DIR)/fpga_pm5_hf_abc.v
+PM5_HF_ABC_HDL += $(PM5_DIR)/fpga_pm5_top.v
 
 # Strips the build date/time out of a generated Xilinx bitstream, so that
 # rebuilding without a source change produces a byte identical file.

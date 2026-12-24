@@ -37,9 +37,9 @@
 // objcopy -I binary of the image (armsrc/Makefile, PM5_SNIFF_IMAGE)
 extern const uint8_t _binary_obj_pm5_sniff_bin_start[];
 extern const uint8_t _binary_obj_pm5_sniff_bin_end[];
-// the combined ISO14443-A/B sniffer, PM5_HF_14AB_IMAGE
-extern const uint8_t _binary_obj_pm5_hf_14ab_bin_start[];
-extern const uint8_t _binary_obj_pm5_hf_14ab_bin_end[];
+// the combined ISO14443-A/B sniffer, PM5_HF_ABC_IMAGE
+extern const uint8_t _binary_obj_pm5_hf_abc_bin_start[];
+extern const uint8_t _binary_obj_pm5_hf_abc_bin_end[];
 
 typedef enum {
     PM5_SRAM_FLASH,             // the FPGA runs the image from its own flash
@@ -236,8 +236,8 @@ bool Pm5SniffImgLoad(void) {
 }
 
 bool Pm5SniffImgLoadAB(void) {
-    return pm5_img_load(PM5_SRAM_SNIFFAB, _binary_obj_pm5_hf_14ab_bin_start,
-                        _binary_obj_pm5_hf_14ab_bin_end - _binary_obj_pm5_hf_14ab_bin_start);
+    return pm5_img_load(PM5_SRAM_SNIFFAB, _binary_obj_pm5_hf_abc_bin_start,
+                        _binary_obj_pm5_hf_abc_bin_end - _binary_obj_pm5_hf_abc_bin_start);
 }
 
 void Pm5SniffImgRestore(void) {

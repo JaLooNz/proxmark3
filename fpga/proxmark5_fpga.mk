@@ -69,22 +69,22 @@ OC_ENV    =
 OC_PYTHON = python3
 endif
 
-ifeq ($(PM5_NAME),fpga_pm5_hf_14ab)
-    PM5_HDL = $(PM5_HF_14AB_HDL)
-    # nearly full: the wide multiplexers have fixed places and the placer finds no end with them
+ifeq ($(PM5_NAME),fpga_pm5_hf_abc)
+    PM5_HDL = $(PM5_HF_ABC_HDL)
+    # 84% full: the wide multiplexers have fixed places and the placer finds no end with them
     PM5_SYNTH_OPTS = -nowidelut
 endif
 PM5_BUILD_HDL = $(addprefix ../,$(PM5_HDL))
 PM5_DEFS      = $(foreach d,$(PM5_DEFINES),-D $(d))
 
-.PHONY: all clean help check-tools smoke $(PM5_NAME) $(PM5_NAME)_release fpga_pm5_sniff14a fpga_pm5_hf_14ab
+.PHONY: all clean help check-tools smoke $(PM5_NAME) $(PM5_NAME)_release fpga_pm5_sniff14a fpga_pm5_hf_abc
 
 all: $(PM5_NAME)
 
 # The sniffer images are the same build with their own defines, name and build
 # directory, the combined ISO14443-A/B one also has its own list of sources.
-ifeq ($(filter fpga_pm5_sniff14a fpga_pm5_hf_14ab,$(PM5_NAME)),)
-fpga_pm5_sniff14a fpga_pm5_hf_14ab:
+ifeq ($(filter fpga_pm5_sniff14a fpga_pm5_hf_abc,$(PM5_NAME)),)
+fpga_pm5_sniff14a fpga_pm5_hf_abc:
 	$(Q)$(MAKE) --no-print-directory -f $(firstword $(MAKEFILE_LIST)) PM5_NAME=$@ PM5_DEFINES="$(PM5_SNIFF14A_DEFINES)" all
 endif
 
@@ -187,7 +187,7 @@ smoke: | check-tools $(PM5_OUT)
 clean:
 	$(Q)$(RMDIR) $(PREFIX)build_$(PM5_NAME)
 	$(Q)$(RMDIR) $(PREFIX)build_fpga_pm5_sniff14a
-	$(Q)$(RMDIR) $(PREFIX)build_fpga_pm5_hf_14ab
+	$(Q)$(RMDIR) $(PREFIX)build_fpga_pm5_hf_abc
 	$(info [-] Build files deleted)
 
 help:
@@ -197,7 +197,7 @@ help:
 	@echo "#   all  - same as $(PM5_NAME)"
 	@echo "#   $(PM5_NAME)_release - Also copies the bitstream to $(PM5_RELEASE_DIR)"
 	@echo "#   fpga_pm5_sniff14a - the 14a sniffer image hf 14a sniff loads into SRAM"
-	@echo "#   fpga_pm5_hf_14ab - the combined ISO14443-A/B sniffer image, hf 14ab sniff"
+	@echo "#   fpga_pm5_hf_abc - the combined ISO14443-A/B/FeliCa sniffer image, hf 14ab sniff and hf abc sniff"
 	@echo "#   clean - Keeps the bitstream but cleans intermediate build files"
 	@echo "#"
 	@echo "# Device: $(PM5_PART) (family $(PM5_FAMILY))"

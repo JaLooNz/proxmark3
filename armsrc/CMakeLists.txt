@@ -249,10 +249,10 @@ endif ()
 # Build without the image with -DPM5_SNIFF_IMAGE= (empty): the sniffer then stays at 106 kbit/s.
 if (PM5)
     set(PM5_SNIFF_IMAGE ${CMAKE_CURRENT_LIST_DIR}/../fpga/fpga_pm5_sniff14a.bin CACHE STRING "PM5 14a sniffer FPGA image")
-    set(PM5_HF_14AB_IMAGE ${CMAKE_CURRENT_LIST_DIR}/../fpga/fpga_pm5_hf_14ab.bin CACHE STRING "PM5 combined 14a/14b sniffer FPGA image")
+    set(PM5_HF_ABC_IMAGE ${CMAKE_CURRENT_LIST_DIR}/../fpga/fpga_pm5_hf_abc.bin CACHE STRING "PM5 combined 14a/14b sniffer FPGA image")
     set(SRC_PM5_SNIFF pm5_sniff_hbr.c pm5_edges.c)
     if (NOT "${PM5_SNIFF_IMAGE}" STREQUAL "")
-        list(APPEND SRC_PM5_SNIFF pm5_sniffimg.c iso14443ab.c)
+        list(APPEND SRC_PM5_SNIFF pm5_sniffimg.c iso14443ab.c felica_sniff.c)
         list(APPEND APP_CFLAGS -DPM5_SNIFF_EMBED)
     endif ()
 else ()
@@ -539,11 +539,11 @@ add_custom_command(
 )
 
 # ---------------- 3b. Create pm5_sniff_bit.o ----------------
-#  The PM5 sniffer images as _binary_obj_pm5_sniff_bin_start / _end (hf 14a sniff) and pm5_hf_14ab (hf 14ab sniff), in flash, linked
+#  The PM5 sniffer images as _binary_obj_pm5_sniff_bin_start / _end (hf 14a sniff) and pm5_hf_abc (hf 14ab sniff), in flash, linked
 #  as objects
 if (PM5 AND NOT "${PM5_SNIFF_IMAGE}" STREQUAL "")
     set(PM5_SNIFF_O)
-    foreach (img pm5_sniff:${PM5_SNIFF_IMAGE} pm5_hf_14ab:${PM5_HF_14AB_IMAGE})
+    foreach (img pm5_sniff:${PM5_SNIFF_IMAGE} pm5_hf_abc:${PM5_HF_ABC_IMAGE})
         string(FIND "${img}" ":" sep)
         string(SUBSTRING "${img}" 0 ${sep} name)
         math(EXPR sep "${sep} + 1")
