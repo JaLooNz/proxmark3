@@ -36,8 +36,8 @@
 #define CANDIDATES  4       // for one of them
 #define BUDGET      6000    // bytes through the CRC for one frame, a good part of a ms
 
-// from a pause's slot back to its start, and its width, in carrier cycles. As in pm5_sniff_hbr.c
-static const uint16_t lag[3] = {111, 110, 57};
+// from a pause's slot back to its start, and its width, in carrier cycles. By simulation
+static const uint16_t lag[3] = {23, 22, 14};
 static const uint16_t width[3] = {28, 19, 10};
 
 void MillerFastInit(miller_fast_t *m, uint8_t *output, uint8_t *parity) {

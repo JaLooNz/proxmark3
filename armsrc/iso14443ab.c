@@ -618,6 +618,10 @@ static RAMFUNC bool sniff14ab_word_hbr(uint16_t w2, bool type_b, uint8_t *tag) {
                 if (BpskHbrDecode(&s_ab.bh, nib, t, 16)) {
                     uint32_t ls, le;
                     BpskHbrAirTimes(&s_ab.bh, s_ab.rate_tag, &ls, &le);
+                    // the words count from another point here, by simulation
+                    static const uint8_t late[4] = {0, 92, 38, 46};
+                    ls += late[s_ab.rate_tag];
+                    le += late[s_ab.rate_tag];
                     res &= LogTrace(s_ab.bh.output, s_ab.bh.len, ls, le, s_ab.bh.parity, false);
                     s_ab.frames_a++;
                     BpskHbrReset(&s_ab.bh);
