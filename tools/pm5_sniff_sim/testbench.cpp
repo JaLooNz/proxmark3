@@ -13,19 +13,32 @@
 //
 // See LICENSE.txt for the text of the license.
 //-----------------------------------------------------------------------------
-// Runs the HF side of the sniffer's FPGA image in Verilator
+// Runs the HF side of the sniffer's FPGA image in Verilator, and the decoders of the firmware on what it sends
 //
 //   testbench [mode]
 //
-//   adc.hex, cmds.txt   from signal_gen
-//   words.txt           what the ARM gets, 16 bits each
-//   mode                the configuration word, hexadecimal: 1180, 1181 with FeliCa
+//   adc.hex   from signal_gen
+//   mode      the configuration word, hexadecimal: 1180, 1181 with FeliCa
+//
+// Prints the frames and writes sim.trace. The bit rates go back to the FPGA as in the firmware.
 //-----------------------------------------------------------------------------
 #include <cstdlib>
 #include "Vfpga_hf.h"
 #include "verilated.h"
 #include <cstdio>
 #include <vector>
+extern "C" {
+void decoder_init(void);
+int decoder_word(unsigned w);
+void decoder_lost(unsigned n);
+void decoder_end(void);
+}
+
+#define PERIOD 64          // carrier cycles a word, or two
+#define RATE_DELAY 60      // from a word to the command, and
+#define RATE_LOST 4        // periods the ARM misses meanwhile
+#define CMD_RATE 0xA000
+
 static Vfpga_hf* d;
 static void ev() {
     d->eval();
@@ -67,22 +80,16 @@ int main(int c, char** v) {
     spi(0x11C0);
     spi(0x3507);
     spi(mode);
-    f = fopen("cmds.txt", "r");
-    int ct = 1 << 30;
-    unsigned cw = 0;
-    if (!f || fscanf(f, "%d %x", &ct, &cw) != 2) {
-        ct = 1 << 30;
-    }
-    FILE* o = fopen("words.txt", "w");
+    decoder_init();
     // the SSC of the ARM: 16 bits, taken on the falling edge, a frame pulse with the last
-    int ps = 0, nb = -1;
+    int ps = 0, nb = -1, rate = -1;
+    size_t rate_at = 0, begin = 0, prev = 0;
+    bool away = false;
     unsigned sh = 0, bad = 0;
     for (size_t i = 0; i < a.size(); i++) {
-        while ((int)i >= ct) {
-            spi(cw);
-            if (fscanf(f, "%d %x", &ct, &cw) != 2) {
-                ct = 1 << 30;
-            }
+        if (rate >= 0 && i >= rate_at) {
+            spi(CMD_RATE | rate);
+            rate = -1;
         }
         for (int h = 1; h >= 0; h--) {
             d->ck_1356meg = h;
@@ -100,7 +107,25 @@ int main(int c, char** v) {
                 }
                 if (d->ssp_frame) {
                     if (nb == 16) {
-                        fprintf(o, "%04x\n", sh);
+                        if (away) {
+                            // back at the start of a period, and at an even one: the decoders take pairs
+                            const bool first = (sh & 0x03F8) == 0x0208 || i - prev > PERIOD / 2 + 8;
+                            const size_t n = (i - begin + PERIOD / 2) / PERIOD;
+                            if (first && n > RATE_LOST && (n & 1)) {
+                                decoder_lost(n - 1);
+                                away = false;
+                            }
+                        }
+                        prev = i;
+                        if (away == false) {
+                            const int c = decoder_word(sh);
+                            if (c >= 0) {
+                                rate = c;
+                                rate_at = i + RATE_DELAY;
+                                begin = i;
+                                away = true;
+                            }
+                        }
                     } else if (nb >= 0) {
                         bad++;
                     }
@@ -110,7 +135,9 @@ int main(int c, char** v) {
             ps = s;
         }
     }
-    fclose(o);
-    printf("bad frames %u\n", bad);
+    decoder_end();
+    if (bad) {
+        fprintf(stderr, "bad words %u\n", bad);
+    }
     return 0;
 }

@@ -115,6 +115,45 @@ What does not work:
 - Tried and dropped: an end after 44 cycles for all pauses of type A. It makes false frames out of noise where the signal is weak, so
   only the ones that reach the rail get it.
 
+## Missed pauses, missed answers to a rate change
+
+At 212 kbit/s and more a missed pause of a type A reader ended the frame, and what followed came out as
+several short ones. `armsrc/iso14443ab_miller.c` goes on: a bit without its pause stays open, the parity bit of
+its byte settles it, and the CRC has to agree. If it does not, there is one broken frame. The summary counts both.
+
+Where the card's answer to a PPS or an ATTRIB gets lost, the rates are used all the same, most cards take
+them. If the card refused and the reader goes on at 106 kbit/s, the first good frame of it sets 106 again; one
+answer or two frames are lost then. The summary counts these too.
+
+At 212 - 848 kbit/s, decoded frames and false ones, before -> now, 2120 sessions. The numbers in the table above are from before:
+
+| Signal | Decoded, % | False frames |
+|---|---|---|
+| Card level | 76.1 -> 83.8 | 149 -> 116 |
+| Card approaching | 85.5 -> 90.4 | 87 -> 52 |
+| High-Q antenna | 73.6 -> 77.5 | 888 -> 283 |
+| Limits of ISO/EMV | 87.3 -> 90.1 | 669 -> 214 |
+| Reader power steps | 95.7 -> 96.7 | 270 -> 42 |
+| Overdriven + slow recovery | 87.3 -> 88.2 | 399 -> 94 |
+| AC coupling | 97.0 -> 97.8 | 175 -> 31 |
+| Weak signal | 93.7 -> 94.4 | 931 -> 161 |
+| Strong signal | 97.1 -> 97.4 | 106 -> 38 |
+| Detuned antenna | 82.7 -> 83.0 | 602 -> 135 |
+| Clock off | 93.1 -> 93.0 | 342 -> 98 |
+| All | 91.1 -> 92.7 | 4756 -> 1376 |
+
+## Is the signal good?
+
+When the sniff ends the summary tells:
+
+- *Signal too strong*: at how many places for an answer the ADC was still at its limit, 1100 cycles after the
+  reader. No decoder finds an answer there, the antenna has to go away from the reader. LED D is on meanwhile.
+- *card too weak*: the card's subcarrier makes less than 5 ADC steps, answers get lost.
+- *No card seen*: commands, but no answer to any.
+
+In simulation the first one came up where answers were lost because of it, 6 of 7, and not with the same reader
+where the signal recovers faster. The limit for a weak card is from simulation as well.
+
 ## The sniffer against the signal limits of the standards
 
 Compared with ISO/IEC 14443-2:2020, ISO/IEC 14443-3:2018, ISO/IEC 10373-6:2025 and the EMV
@@ -180,3 +219,24 @@ the lengths of SOF and EOF, pauses and slopes.
 **It is no conformance test.** ISO/IEC 10373-6 and the EMV test plans need calibrated coils, defined
 positions and a tester that provokes errors. A clean trace says that nothing was wrong in this session.
 A wrong CRC can also be the sniffer's.
+
+## Plan: live capture
+
+**Not built yet.** Today the frames stay in the device until the sniff ends, and it ends when the trace memory is full.
+
+What it has to cope with: at 848 kbit/s in both directions a session makes about 120 kB of trace a second, at
+106 kbit/s about 15 kB. The decoders may be away from the FPGA's words for 1.2 to 2.4 ms, the DMA buffer has no
+more. `usb_write()` waits for the host and is no way to send during a sniff.
+
+1. **Firmware.** The trace memory becomes a ring, with a second pointer for what was sent. Between frames, and with
+   the DMA buffer nearly empty, one USB packet of 64 bytes goes out without waiting (`async_usb_write_requestWrite()`
+   does that). The records are those of the trace, packed into response packets with a running number and a count of
+   frames that were lost. The capture goes first: if the host is slow, frames get lost on the way out and are counted.
+2. **Client.** `hf abc sniff --live` and `hf 14ab sniff --live` print each frame as it comes, with the annotations
+   of `trace list`, and keep all of them, so list, save, export and check work afterwards. Enter stops.
+3. **Other programs.** One JSON line a frame, to a file or a local TCP port, for a GUI.
+4. **GUI.** Start, stop, a scrolling list, filters for type and direction, the signal warnings while they matter.
+5. **Bluetooth and Wi-Fi.** After USB works. 106 kbit/s first, the higher rates only if the link carries them.
+
+The test bench can check the records, the ring and the lost frames. Whether sending disturbs the capture shows on
+a device only, so step 1 needs one: a sniff with and without `--live` of the same reader has to give the same frames.
