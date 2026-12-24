@@ -17,6 +17,7 @@ make                                 # build/signal_gen, testbench
 ./bench.py -o before.json            # all, keep the results
 ./bench.py -c before.json            # after a change: which conditions became better or worse
 ./test_check.py                      # the rules of `trace check`, needs the client
+./test_live.py                       # live capture, needs the client
 ```
 
 One session by hand, a type B card at 106 kbit/s and a reader with a modulation index of 70 %:
@@ -35,6 +36,7 @@ $PM3/tools/pm5_sniff_sim/build/testbench       # `testbench 1181` with FeliCa
 | `testbench.cpp` | clock, ADC, SPI and SSC around the HF side of the FPGA image, and the loop to the decoders |
 | `make_decoder.py` | takes the decoders out of the firmware sources |
 | `bench.py` | the conditions and the count of the frames |
+| `test_live.py`, `live_host.c` | tests of `hf abc sniff --live`, sender and client, needs the client |
 | `test_check.py` | tests of `trace check`, with what it has to find in `test_check*.txt` |
 
 The model is a simple one: one resonant circuit, load modulation in amplitude only, no phase, no coupling back

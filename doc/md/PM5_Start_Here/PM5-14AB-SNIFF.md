@@ -34,6 +34,7 @@ is the stock one.
 | `fpga/pm5/hi_flite_sniff.v` | FeliCa, reader and card |
 | `armsrc/iso14443ab.c` | decoders, trace |
 | `armsrc/felica_sniff.c` | FeliCa frames |
+| `armsrc/sniff_live.c`, `client/src/snifflive.c` | live capture |
 | `client/src/tracecheck.c` | `trace check` |
 | `client/src/felicacheck.c` | its FeliCa part |
 | `client/src/traceexport.c` | `trace export` |
@@ -220,23 +221,23 @@ the lengths of SOF and EOF, pauses and slopes.
 positions and a tester that provokes errors. A clean trace says that nothing was wrong in this session.
 A wrong CRC can also be the sniffer's.
 
-## Plan: live capture
+## Live capture
 
-**Not built yet.** Today the frames stay in the device until the sniff ends, and it ends when the trace memory is full.
+`hf abc sniff --live` and `hf 14ab sniff --live` show each frame as it comes, with the annotations of the list.
+Enter or the button stops. The frames are in the client then: `hf abc list -1`, `trace save -1`, `trace check -1 -t abc`
+and `trace export -1 -t abc` work on them. A sniff may be longer than the memory of the device. USB only for now.
 
-What it has to cope with: at 848 kbit/s in both directions a session makes about 120 kB of trace a second, at
-106 kbit/s about 15 kB. The decoders may be away from the FPGA's words for 1.2 to 2.4 ms, the DMA buffer has no
-more. `usb_write()` waits for the host and is no way to send during a sniff.
+**The sender has not run on a device yet.** Whether it disturbs the capture shows there only: a sniff with and one
+without `--live` of the same reader have to give the same frames.
 
-1. **Firmware.** The trace memory becomes a ring, with a second pointer for what was sent. Between frames, and with
-   the DMA buffer nearly empty, one USB packet of 64 bytes goes out without waiting (`async_usb_write_requestWrite()`
-   does that). The records are those of the trace, packed into response packets with a running number and a count of
-   frames that were lost. The capture goes first: if the host is slow, frames get lost on the way out and are counted.
-2. **Client.** `hf abc sniff --live` and `hf 14ab sniff --live` print each frame as it comes, with the annotations
-   of `trace list`, and keep all of them, so list, save, export and check work afterwards. Enter stops.
-3. **Other programs.** One JSON line a frame, to a file or a local TCP port, for a GUI.
-4. **GUI.** Start, stop, a scrolling list, filters for type and direction, the signal warnings while they matter.
-5. **Bluetooth and Wi-Fi.** After USB works. 106 kbit/s first, the higher rates only if the link carries them.
+- `armsrc/sniff_live.c`: whenever the decoders have caught up with the FPGA one USB packet of 64 bytes goes out, if the
+  endpoint is free, nothing waits. Records are sent once there is 1 kB of them or after 20 ms. When the memory is half
+  full the trace starts over at its beginning. If the host is too slow frames are lost, counted and told; the sniff goes on.
+- `client/src/snifflive.c`: the communication thread stores the frames, so a console that is slow or frozen loses none.
+- The packets are `CMD_HF_ISO14443AB_LIVE` with `sniff_live_t` and whole trace records, see `include/pm3_cmd.h`.
+- After 316 s the 32 bit time stamps start over. The list shows that, `trace check` and `trace export` count on.
 
-The test bench can check the records, the ring and the lost frames. Whether sending disturbs the capture shows on
-a device only, so step 1 needs one: a sniff with and without `--live` of the same reader has to give the same frames.
+`tools/pm5_sniff_sim/test_live.py` tests both ends without a device: the sender against a host that is slow, stalls or
+does not read, the client against a stand-in for the device.
+
+Next: one JSON line a frame to a file or a TCP port for other programs, a GUI on top of it, then Bluetooth and Wi-Fi.
