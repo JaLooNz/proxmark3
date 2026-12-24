@@ -71,6 +71,8 @@ endif
 
 ifeq ($(PM5_NAME),fpga_pm5_hf_14ab)
     PM5_HDL = $(PM5_HF_14AB_HDL)
+    # nearly full: the wide multiplexers have fixed places and the placer finds no end with them
+    PM5_SYNTH_OPTS = -nowidelut
 endif
 PM5_BUILD_HDL = $(addprefix ../,$(PM5_HDL))
 PM5_DEFS      = $(foreach d,$(PM5_DEFINES),-D $(d))
@@ -125,7 +127,7 @@ $(PM5_OUT)/$(PM5_NAME).json: $(PM5_HDL) $(MAKEFILE_LIST) | check-tools $(PM5_OUT
 	$(Q)printf '%s\n' \
 		"read_verilog $(PM5_DEFS) $(PM5_BUILD_HDL)" \
 		"hierarchy -top fpga_top" \
-		"synth_gowin -nolutram -json $(PM5_NAME).json" > $(PM5_OUT)/synth.ys
+		"synth_gowin -nolutram $(PM5_SYNTH_OPTS) -json $(PM5_NAME).json" > $(PM5_OUT)/synth.ys
 	$(Q)cd $(PM5_OUT) && $(OC_ENV) yosys -q -s synth.ys
 
 $(PM5_OUT)/$(PM5_NAME).sdc: $(PM5_SDC) $(COMMON_DIR)/gowin_sdc_clean.py $(MAKEFILE_LIST) | $(PM5_OUT)

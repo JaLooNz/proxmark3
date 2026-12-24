@@ -124,23 +124,42 @@ always @(posedge clk)
 reg [39:0] x_in = 40'd0;
 reg [9:0] x_old = 10'd0;            // leaves the sum
 reg [11:0] x_sum = 12'd0;
-reg [191:0] x_line = 192'd0;
+// 16 cycles ago, from a block RAM (15 in it, 1 in its output register)
+(* ram_style = "block" *) reg [11:0] x_ram [0:255];
+reg [7:0] x_wp = 8'd0;
+reg [11:0] x_then = 12'd0;
+wire [7:0] x_rp = x_wp - 8'd15;
+integer xi;
+initial
+    for (xi = 0; xi < 256; xi = xi + 1)
+        x_ram[xi] = 12'd0;
+reg [11:0] x_now = 12'd0;
 reg signed [12:0] x_diff = 13'sd0;  // positive: the field gets stronger
 wire [11:0] x_abs = x_diff[12] ? ~x_diff[11:0] : x_diff[11:0];
 
 reg a_raw = 1'b1, b_raw = 1'b1;
 reg [3:0] a_held = 4'd0, b_held = 4'd0;
-reg [10:0] a_low = 11'd0, b_low = 11'd0;    // no modulation is that long, the field changed
+reg [7:0] a_low = 8'd0;             // no modulation is that long, the field changed
+// A pause that goes to the rail: the signal takes longer to come back, a pause of 36 cycles looks like
+// 50 and gets into the next half bit. None is longer than 41, it ends there
+reg a_rail = 1'b0, a_cap = 1'b0;
+reg [10:0] b_same = 11'd0;          // cycles since the type B line changed
 reg [11:0] a_peak = 12'd0, b_peak = 12'd0;
 reg [12:0] a_fade = 13'd0;
-reg [9:0] b_idle = 10'd0;           // cycles since the last step
+reg [10:0] b_idle = 11'd0;          // cycles since the last step, longer than a SOF: the way back from a rail is no edge
 reg rd_a_s = 1'b1, rd_b_s = 1'b1, rd_b_prev = 1'b1;
 // The phase flips of a type B card make edges as well, the slicer would hand out its answer as the
 // reader's. The polling command detector goes on listening
-wire b_mute = type_b & tag_busy;
+// Where the reader overdrives the ADC, the way back from the rail can pass for an answer. A true one goes
+// on after the line was idle for 1024 cycles, TR0 and the start of TR1
+reg b_card = 1'b0;
+wire b_mute = type_b & tag_busy & b_card;
 reg b_mute_q = 1'b0;
 always @(posedge clk)
+begin
     b_mute_q <= b_mute;
+    b_card <= tag_busy & (b_card | (rd_b_s & b_same[10]));
+end
 wire b_free = b_mute_q & ~b_mute;   // the answer is over: start from the idle level
 reg [11:0] a_last = 12'd0, b_last = 12'd0;  // size of the last edge
 reg [5:0] a_since = 6'd63, b_since = 6'd63;
@@ -162,16 +181,19 @@ wire b_turn = b_cand && (b_run == b_run_len);
 wire b_again = b_step && ~b_raw && x_diff[12] && (&b_since);
 reg [2:0] b_arun = 3'd0;
 reg [5:0] b_kick = 6'd0;
-wire a_over = (a_low == 11'd200);   // a pause is 41 cycles at most
-wire b_over = (b_low == 11'd1600);  // 12.5 etu, SOF and EOF are 11
+wire a_over = (a_low == 8'd200);    // a pause is 41 cycles at most
+wire b_over = ~rd_b_s && (b_same == 11'd1600);  // 12.5 etu, SOF and EOF are 11
 
 always @(posedge clk)
 begin
     x_in <= {x_in[29:0], adc_d};
     x_old <= x_in[39:30];
     x_sum <= x_sum + {2'b00, x_in[9:0]} - {2'b00, x_old};
-    x_line <= {x_line[179:0], x_sum};
-    x_diff <= $signed({1'b0, x_line[191:180]}) - $signed({1'b0, x_line[11:0]});
+    x_wp <= x_wp + 1'b1;
+    x_ram[x_wp] <= x_sum;
+    x_then <= x_ram[x_rp];
+    x_now <= x_sum;
+    x_diff <= $signed({1'b0, x_then}) - $signed({1'b0, x_now});
 
     a_fade <= a_fade + 1'b1;
     if (x_abs > a_peak)
@@ -179,7 +201,7 @@ begin
     else if (&a_fade)
         a_peak <= a_peak - {3'd0, a_peak[11:3]};
 
-    b_idle <= b_step ? 10'd0 : (&b_idle) ? b_idle : b_idle + 1'b1;
+    b_idle <= b_step ? 11'd0 : (&b_idle) ? b_idle : b_idle + 1'b1;
     if (&b_idle)
         b_peak <= 12'd0;
     else if (x_abs > b_peak)
@@ -194,8 +216,11 @@ begin
     else if (b_turn)
         b_raw <= ~b_raw;
 
-    a_low <= (rd_a_s || a_over) ? 11'd0 : a_low + 1'b1;
-    b_low <= (rd_b_s || b_over) ? 11'd0 : b_low + 1'b1;
+    a_low <= (rd_a_s || a_over) ? 8'd0 : a_low + 1'b1;
+    // since the last change of the line, the other level is then still in rd_b_prev
+    a_rail <= ~rd_a_s & (a_rail | (&x_now[11:4]));
+    a_cap <= ~rd_a_s & (a_cap | (a_rail & (a_low == 8'd44)));
+    b_same <= ((rd_b_s != rd_b_prev) || b_over) ? 11'd0 : (&b_same) ? b_same : b_same + 1'b1;
 
     a_run <= (a_cand && ~a_turn) ? a_run + 1'b1 : 3'd0;
     b_run <= (b_cand && ~b_turn) ? b_run + 1'b1 : 3'd0;
@@ -332,6 +357,9 @@ begin
         else if (a_active && a_bits == 4'd9 && a_sh == {1'b1, 8'h6A})
             poll_a <= 1'b1;
     end
+    // no pause is that long, but a bit of a type B reader at 212 with a deep modulation is
+    if (a_low == 8'd60)
+        a_active <= 1'b0;
 end
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -418,7 +446,7 @@ end
 // during the last bit. All events sit at odd counts because cnt can skip 14
 // (or 46, ..) or stay a cycle longer at 13 when it follows the reader.
 ////////////////////////////////////////////////////////////////////////////////
-assign rd_a_level = rd_a_s;
+assign rd_a_level = rd_a_s | a_cap;
 
 wire [9:0] card_b;              // bits, below
 wire [15:0] word_106 = { rd_a_samples, b_smp0, b_smp1,

@@ -32,7 +32,49 @@ not followed. The next polling command is seen again.
 ## Results so far
 
 All of it is from simulated signals, the FPGA sources run in Verilator and the decoders are those of
-the firmware. **It has not run on a device yet.**
+the firmware. **It has not run on a device yet.** `tools/pm5_sniff_sim` has the signal generator and the tests.
+
+Frames decoded without an error, in percent, the same signals for each version. Most of the signals are far
+worse than what a reader and a card should make. *First* is the first version of the sniffer, *before* the one
+without the fixes below, *now* this one, in bold where it changed.
+
+| Signal | 106: first | 106: before | 106: now |
+|---|---|---|---|
+| Normal | 98.0 | 100.0 | 100.0 |
+| Weak signal | 85.3 | 99.3 | 99.3 |
+| Strong signal | 86.7 | 100.0 | 100.0 |
+| High-Q antenna | 37.8 | 80.0 | **85.1** |
+| Damped antenna | 100.0 | 100.0 | 100.0 |
+| Detuned antenna | 49.8 | 96.4 | 96.4 |
+| AC coupling | 90.4 | 99.8 | **100.0** |
+| Card level | 77.6 | 85.3 | 85.3 |
+| Card approaching | 64.0 | 87.7 | 87.7 |
+| Reader power steps | 92.3 | 99.7 | 99.7 |
+| Clock off | 89.5 | 98.8 | 98.8 |
+| Limits of ISO/EMV | 76.7 | 96.3 | **96.5** |
+| Overdriven + slow recovery | 98.3 | 93.0 | **99.7** |
+| Modulation index over spec, normal | 100.0 | 100.0 | 100.0 |
+| Modulation index over spec, overdriven | 95.7 | 91.7 | **100.0** |
+| Modulation index under spec | 57.1 | 100.0 | 100.0 |
+| Card noise before answer (EMD) | 97.7 | 100.0 | 100.0 |
+| All | 82.1 | 95.8 | **96.7** |
+
+Fixes, and the signals they help with:
+
+- Type B readers with a deep modulation that overdrives the ADC: the way back from the rail was taken for a card's answer, in
+  the SOF and inside a frame, and for an edge of the reader. An answer now needs a line that was idle for 1024 cycles, and the size
+  of the last edge is kept for longer than a SOF. *Modulation index over spec, overdriven*.
+- Type A pauses that reach the rail came out too long and got into the next half bit. They end after 44 cycles. *Overdriven + slow
+  recovery*, *High-Q antenna*, *Limits of ISO/EMV*.
+- The first character of a REQB could show as a one byte answer of a type A card. *Mixed sessions A/B*, 5 false frames less in 5 sessions.
+
+What does not work:
+
+- Where the signal stays at the rail of the ADC until the card answers, the answer is not in the samples. That is an overdriven input
+  that recovers slowly; more distance to the antenna helps.
+- An antenna with a Q of 90 smears the pauses into each other. A card of 4 ADC steps is at the limit of the resolution.
+- Tried and dropped: an end after 44 cycles for all pauses of type A. It makes false frames out of noise where the signal is weak, so
+  only the ones that reach the rail get it.
 
 ## The sniffer against the signal limits of the standards
 
@@ -44,7 +86,7 @@ Contactless Interface Specification v4.0 (January 2026). *Tested* means in simul
 | Carrier frequency | 13.56 MHz +- 7 kHz (516 ppm) | meets, tested to 800 ppm. At 500 ppm 1 % of the frames or less is lost |
 | Type A pause, 106 kbit/s | t1 28 - 41 / fc, rise and fall times | meets, tested with random values |
 | Type A overshoot after a pause | to 10 % | not tested |
-| Type B modulation index | 7 - 15 % | meets, tested from 8 to 14 % |
+| Type B modulation index | 7 - 15 % | meets, tested from 4 to 100 % |
 | Type B rise and fall time | to 17 / fc | meets, tested to 16 / fc |
 | Type B SOF, EOF, EGT, TR0, TR1 | the ranges of EMV table A.6 | meets, tested with random values |
 | Load modulation amplitude | 22 / sqrt(H) mV and up | depends on the antenna and the distance. The subcarrier needs about 30 of the ADC's 1024 steps, peak to peak |

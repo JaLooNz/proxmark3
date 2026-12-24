@@ -361,6 +361,11 @@ static bool sniff14ab_is_poll_b(const uint8_t *d, int len) {
 }
 
 // a type B reader sample, half: which of the two in the word. Returns false when the trace is full
+// A type B frame of the reader began, with a whole SOF: its characters look like an ACK / NAK of a card
+static RAMFUNC bool sniff14ab_no_ack(uint16_t len) {
+    return len == 1 && s_ab.ub.state >= UB_GAP;
+}
+
 static RAMFUNC bool sniff14ab_reader_b(uint8_t bit, uint32_t half) {
     sniff14ab_ub_t *u = &s_ab.ub;
     const uint32_t t = s_ab.words * 2 + half;
@@ -661,6 +666,10 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
             sniff14ab_soft_t *a = &s_ab.sa;
             for (int i = 12; i >= 0; i -= 4) {
                 if (sniff14ab_soft_slot((w2 >> i) & 0x0F) == false) {
+                    continue;
+                }
+                if (sniff14ab_no_ack(a->len)) {
+                    s_ab.fragments++;
                     continue;
                 }
                 const uint32_t bits = a->len * 9 - (a->rest ? 9 - a->rest : 0);
