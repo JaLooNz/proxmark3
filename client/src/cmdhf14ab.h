@@ -23,7 +23,7 @@
 
 int CmdHF14AB(const char *Cmd);
 
-// live: show the frames while it runs, group: the commands to hint at
-int hf_14ab_sniff(bool felica, bool live, const char *group);
+// the sniff command of `group`
+int hf_14ab_sniff(const char *Cmd, bool felica, const char *group);
 
 #endif

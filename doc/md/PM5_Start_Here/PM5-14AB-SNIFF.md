@@ -279,11 +279,19 @@ A wrong CRC can also be the sniffer's.
 Enter or the button stops. The frames are in the client then: `hf abc list -1`, `trace save -1`, `trace check -1 -t abc`
 and `trace export -1 -t abc` work on them. A sniff may be longer than the memory of the device. USB only for now.
 
+- A reader without a card polls all the time. Such commands without an answer are counted in one line,
+  `90 polling commands without an answer`, the frames are in the client all the same. `--all` shows them.
+- *Signal too strong* and *Type A card too weak* come up while it runs, so the antenna can be moved until they
+  are taken back. Too strong: at the limit of the ADC in 1 of 5 places for an answer. Too weak: less than 5 ADC steps.
+- `-f <file>` writes each frame to a `.trace` file as it comes. It has all of them even if the client or the
+  device goes away. `trace load` reads it.
+- `--us` shows the times in microseconds.
+
 **The sender has not run on a device yet.** Whether it disturbs the capture shows there only: a sniff with and one
 without `--live` of the same reader have to give the same frames.
 
 - `armsrc/sniff_live.c`: whenever the decoders have caught up with the FPGA one USB packet of 64 bytes goes out, if the
-  endpoint is free, nothing waits. Records are sent once there is 1 kB of them or after 20 ms. When the memory is half
+  endpoint is free, nothing waits. Records are sent once there is 1 kB of them or after 20 ms, with the level of the signal. When the memory is half
   full the trace starts over at its beginning. If the host is too slow frames are lost, counted and told; the sniff goes on.
 - `client/src/snifflive.c`: the communication thread stores the frames, so a console that is slow or frozen loses none.
 - The packets are `CMD_HF_ISO14443AB_LIVE` with `sniff_live_t` and whole trace records, see `include/pm3_cmd.h`.

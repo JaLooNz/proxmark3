@@ -25,9 +25,14 @@
 #include <string.h>
 
 #include "cmdtrace.h"
+#include "protocols.h"
+#include "traceexport.h"
 #include "ui.h"
+#include "util_posix.h"
 
-#define LINES   50          // before the next look at what came
+#define LINES       50      // before the next look at what came
+#define STATUS_MS   250     // between two updates of the count of polling commands
+#define PLACES      5       // for an answer, before the signal is judged
 
 // from the communication thread to the one that prints
 static struct {
@@ -38,6 +43,11 @@ static struct {
     uint32_t seq;           // the next packet
     uint32_t missing;
     uint32_t lost;
+    uint32_t waits;         // of the device, and what was judged of them
+    uint32_t pinned;
+    uint32_t waits_seen;
+    uint32_t pinned_seen;
+    uint8_t level[2];       // the latest
     uint8_t *data;
     uint32_t len;
     uint32_t size;
@@ -61,6 +71,13 @@ void sniff_live_packet(const PacketResponseNG *resp) {
         }
         gs_live.seq = h.seq + 1;
         gs_live.lost = h.lost;
+        gs_live.waits = h.signal.waits;
+        gs_live.pinned = h.signal.pinned;
+        for (uint8_t i = 0; i < 2; i++) {
+            if (h.signal.level[i]) {
+                gs_live.level[i] = h.signal.level[i];
+            }
+        }
 
         if (gs_live.len + h.len > gs_live.size) {
             const uint32_t size = 2 * (gs_live.len + h.len) + 65536;
@@ -80,9 +97,25 @@ void sniff_live_packet(const PacketResponseNG *resp) {
     pthread_mutex_unlock(&gs_live.mutex);
 }
 
-void sniff_live_start(sniff_live_state_t *s, uint8_t protocol) {
+int sniff_live_start(sniff_live_state_t *s, uint8_t protocol, const sniff_live_options_t *opt) {
     memset(s, 0, sizeof(*s));
     s->protocol = protocol;
+    s->opt = *opt;
+
+    if (strlen(opt->file)) {
+        char *name = newfilenamemcopy(opt->file, ".trace");
+        if (name == NULL) {
+            return PM3_EMALLOC;
+        }
+        s->f = fopen(name, "wb");
+        if (s->f == NULL) {
+            PrintAndLogEx(WARNING, "Cannot write `" _YELLOW_("%s") "`", name);
+            free(name);
+            return PM3_EFILE;
+        }
+        PrintAndLogEx(INFO, "The frames go to `" _YELLOW_("%s") "`, `" _YELLOW_("trace load") "` reads it", name);
+        free(name);
+    }
 
     pthread_mutex_lock(&gs_live.mutex);
     gs_live.active = true;
@@ -91,21 +124,112 @@ void sniff_live_start(sniff_live_state_t *s, uint8_t protocol) {
     gs_live.seq = 0;
     gs_live.missing = 0;
     gs_live.lost = 0;
+    gs_live.waits = 0;
+    gs_live.pinned = 0;
+    gs_live.waits_seen = 0;
+    gs_live.pinned_seen = 0;
+    memset(gs_live.level, 0, sizeof(gs_live.level));
     gs_live.len = 0;
     pthread_mutex_unlock(&gs_live.mutex);
 
     ClearTraceBuffer();
-    PrintTraceStart(protocol);
+    PrintTraceStart(protocol, opt->us);
+    return PM3_SUCCESS;
+}
+
+// What a reader sends over and over while there is no card. HLTA is the end of a session too: only after others
+static bool is_poll(const tracelog_hdr_t *hdr, bool after_poll) {
+    const uint8_t *d = hdr->frame;
+    if (hdr->isResponse) {
+        return false;
+    }
+    if (hdr->data_len == 1) {
+        return d[0] == ISO14443A_CMD_REQA || d[0] == ISO14443A_CMD_WUPA;
+    }
+    if (trace_is_felica(d, hdr->data_len)) {
+        return d[3] == FELICA_POLLING_REQ;
+    }
+    return (hdr->data_len == 5 && d[0] == ISO14443B_REQB) || (hdr->data_len > 2 && d[0] == ECP_HEADER) ||
+           (after_poll && hdr->data_len == 4 && d[0] == ISO14443A_CMD_HALT && d[1] == 0);
+}
+
+// The count of polling commands stands in the last line of the console and changes there
+static void tell_polls(sniff_live_state_t *s, bool final) {
+    if (s->polls == 0) {
+        return;
+    }
+    if (s->polls != s->polls_told && (final || msclock() - s->told_at > STATUS_MS)) {
+        PrintAndLogEx(INPLACE, "%u polling commands without an answer", s->polls);
+        s->polls_told = s->polls;
+        s->told_at = msclock();
+    }
+    if (final) {
+        PrintAndLogEx(NORMAL, "");
+        s->polls = 0;
+        s->polls_told = 0;
+    }
+}
+
+static void drop_held(sniff_live_state_t *s) {
+    if (s->held) {
+        SkipTraceRecord(s->held_at);
+        s->held = false;
+        s->polls++;
+    }
+}
+
+static void tell_signal(sniff_live_state_t *s, uint32_t waits, uint32_t pinned, const uint8_t *level) {
+    if (waits) {
+        // one of five to say so, none to take it back
+        const bool strong = s->strong ? (pinned > 0) : (pinned * 5 >= waits);
+        if (strong != s->strong) {
+            tell_polls(s, true);
+            if (strong) {
+                PrintAndLogEx(WARNING, _YELLOW_("Signal too strong") ", answers get lost. Move the antenna away from the reader");
+            } else {
+                PrintAndLogEx(SUCCESS, "Signal is " _GREEN_("fine") " again");
+            }
+            s->strong = strong;
+        }
+    }
+    for (uint8_t i = 0; i < 2; i++) {
+        // some room between the two, or it would change all the time
+        const bool weak = level[i] && level[i] < SNIFF_LEVEL_WEAK + (s->weak[i] ? 2 : 0);
+        if (weak != s->weak[i]) {
+            tell_polls(s, true);
+            if (weak) {
+                PrintAndLogEx(WARNING, _YELLOW_("Type %c card too weak") ", answers get lost. Move the antenna closer to the card", 'A' + i);
+            } else {
+                PrintAndLogEx(SUCCESS, "Type %c card is " _GREEN_("fine") " again", 'A' + i);
+            }
+            s->weak[i] = weak;
+        }
+    }
 }
 
 int sniff_live_print(sniff_live_state_t *s) {
     pthread_mutex_lock(&gs_live.mutex);
     const uint32_t missing = gs_live.missing;
     const uint32_t lost = gs_live.lost;
+    uint32_t waits = gs_live.waits - gs_live.waits_seen;
+    const uint32_t pinned = gs_live.pinned - gs_live.pinned_seen;
+    if (waits >= PLACES) {
+        gs_live.waits_seen = gs_live.waits;
+        gs_live.pinned_seen = gs_live.pinned;
+    } else {
+        waits = 0;
+    }
+    uint8_t level[2];
+    memcpy(level, gs_live.level, sizeof(level));
     bool ok = (gs_live.no_memory == false);
     if (gs_live.len) {
         ok = AppendTraceBuffer(gs_live.data, gs_live.len) && ok;
         s->bytes += ok ? gs_live.len : 0;
+        if (s->f && (fwrite(gs_live.data, 1, gs_live.len, s->f) != gs_live.len || fflush(s->f))) {
+            PrintAndLogEx(WARNING, "Cannot write to the file any more");
+            fclose(s->f);
+            s->f = NULL;
+        }
         gs_live.len = 0;
     }
     pthread_mutex_unlock(&gs_live.mutex);
@@ -114,22 +238,52 @@ int sniff_live_print(sniff_live_state_t *s) {
         return PM3_EMALLOC;
     }
     if (missing != s->missing) {
+        tell_polls(s, true);
         PrintAndLogEx(WARNING, "%u packets missing", missing - s->missing);
         s->missing = missing;
     }
     if (lost != s->lost) {
+        tell_polls(s, true);
         PrintAndLogEx(WARNING, "%u frames lost, this computer is too slow", lost - s->lost);
         s->lost = lost;
     }
-    if (s->printed == s->bytes) {
-        return 0;
+
+    uint8_t lines = LINES;
+    uint32_t next;
+    const tracelog_hdr_t *hdr;
+    while (lines && (hdr = GetTraceRecord(s->at, &next)) != NULL) {
+        if (s->opt.all == false && is_poll(hdr, s->held || s->polls)) {
+            // the one before had no answer
+            drop_held(s);
+            s->held = true;
+            s->held_at = s->at;
+        } else {
+            if (hdr->isResponse == false) {
+                drop_held(s);
+            }
+            tell_polls(s, true);
+            if (s->held) {
+                PrintTraceRecord(s->held_at, s->protocol, s->opt.us);
+                s->held = false;
+            }
+            PrintTraceRecord(s->at, s->protocol, s->opt.us);
+            lines--;
+        }
+        s->at = next;
     }
-    s->printed = PrintTraceRecords(s->printed, LINES, s->protocol);
-    return 1;
+    tell_polls(s, false);
+    tell_signal(s, waits, pinned, level);
+    return (lines == 0) ? 1 : 0;
 }
 
 void sniff_live_end(sniff_live_state_t *s, bool ok, const char *group) {
     while (sniff_live_print(s) == 1) {};
+    drop_held(s);
+    tell_polls(s, true);
+    if (s->f) {
+        fclose(s->f);
+        s->f = NULL;
+    }
 
     pthread_mutex_lock(&gs_live.mutex);
     const bool started = gs_live.started;

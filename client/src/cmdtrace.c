@@ -1874,20 +1874,32 @@ bool AppendTraceBuffer(const uint8_t *records, uint32_t len) {
     return true;
 }
 
-void PrintTraceStart(uint8_t protocol) {
+void PrintTraceStart(uint8_t protocol, bool use_us) {
     gs_14ab_protocol = ISO_14443A;
     gs_topaz_14a_exchange = false;
     annotateFelica_init();
-    PrintAndLogEx(INFO, _YELLOW_("ISO14443A / ISO14443B%s") " - all times are in carrier periods (1/13.56MHz)", (protocol == PROTO_ABC) ? " / FeliCa" : "");
+    PrintAndLogEx(INFO, _YELLOW_("ISO14443A / ISO14443B%s") " - all times are in %s", (protocol == PROTO_ABC) ? " / FeliCa" : "", use_us ? "microseconds" : "carrier periods (1/13.56MHz)");
     PrintAndLogEx(NORMAL, "");
     print_columns("CRC");
 }
 
-uint32_t PrintTraceRecords(uint32_t tracepos, uint32_t max, uint8_t protocol) {
-    while (max-- && tracepos < gs_traceLen) {
-        tracepos = printTraceLine(tracepos, gs_traceLen, gs_trace, protocol, false, true, NULL, false, NULL, 0);
+const tracelog_hdr_t *GetTraceRecord(uint32_t tracepos, uint32_t *next) {
+    const tracelog_hdr_t *hdr = get_record(tracepos, gs_traceLen, gs_trace);
+    if (hdr) {
+        *next = tracepos + TRACELOG_HDR_LEN + hdr->data_len + TRACELOG_PARITY_LEN(hdr);
     }
-    return tracepos;
+    return hdr;
+}
+
+void PrintTraceRecord(uint32_t tracepos, uint8_t protocol, bool use_us) {
+    printTraceLine(tracepos, gs_traceLen, gs_trace, protocol, false, true, NULL, use_us, NULL, 0);
+}
+
+void SkipTraceRecord(uint32_t tracepos) {
+    tracelog_hdr_t *hdr = (tracelog_hdr_t *)(gs_trace + tracepos);
+    if (trace_is_felica(hdr->frame, hdr->data_len) == false) {
+        trace_14ab_protocol(hdr, hdr->frame, hdr->data_len);
+    }
 }
 
 int CmdTraceListAlias(const char *Cmd, const char *alias, const char *protocol) {

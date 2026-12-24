@@ -133,12 +133,36 @@ def lines(text):
     return [x for x in text.split('\n') if re.match(r'\s+\d* +\|\s+\d* +\| ?(Rdr|Tag|   )', x)]
 
 
+def record(t, response, data):
+    parity = bytes(sum((bin(x).count('1') + 1 & 1) << 7 - i for i, x in enumerate(data[k : k + 8])) for k in range(0, len(data), 8))
+    return struct.pack('<IHH', t, 1000, len(data) | response << 15) + data + parity
+
+
+def polling(rounds):
+    """a reader without a card, then a type A and a type B card. Returns it and the lines with an answer"""
+    out, t = b'', 0
+    for _ in range(rounds):
+        for x in ('26', '500057cd', '050000713f'):
+            out, t = out + record(t, 0, bytes.fromhex(x)), t + 70000
+    for x, y in (('26', '4400'), ('050000713f', '50112233440000000033818180')):
+        y = bytes.fromhex(y)
+        if len(y) > 2:
+            crc = 0xFFFF
+            for b in y:
+                b = (b ^ crc) & 0xFF
+                b = (b ^ b << 4) & 0xFF
+                crc = crc >> 8 ^ b << 8 ^ b << 3 ^ b >> 4
+            y += struct.pack('<H', crc ^ 0xFFFF)
+        out, t = out + record(t, 0, bytes.fromhex(x)) + record(t + 2000, 1, y), t + 70000
+    return out
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         host, trace = os.path.join(d, 'host'), os.path.join(d, 'sim.trace')
         header = read('include', 'pm3_cmd.h')
         types = 'typedef struct { uint16_t crc; } PACKED PacketResponseNGPostamble;\n'
-        for name in ('PacketResponseNGPreamble', 'sniff_live_t', 'tracelog_hdr_t'):
+        for name in ('PacketResponseNGPreamble', 'sniff_signal_t', 'sniff_live_t', 'tracelog_hdr_t'):
             end = header.index('} PACKED %s;' % name)
             types += header[header.rindex('typedef struct', 0, end) : end] + '} PACKED %s;\n' % name
         source = re.sub(r'#include "[^"]*"\n', '', read('armsrc', 'sniff_live.c'))
@@ -176,9 +200,11 @@ int main(void) {
         )
         subprocess.run([os.path.join(build, 'testbench'), '1181'], cwd=d, capture_output=True)
 
-        def wire(repeat, stall=0):
+        def wire(repeat, stall=0, records=trace, signal=(100, 0, 20)):
             out = os.path.join(d, 'wire')
-            lost = subprocess.run([host, trace, out, str(repeat), str(stall)], capture_output=True, text=True).stdout
+            lost = subprocess.run(
+                [host, records, out, str(repeat), str(stall), *map(str, signal)], capture_output=True, text=True
+            ).stdout
             with open(out, 'rb') as f:
                 return f.read(), int(lost)
 
@@ -207,6 +233,33 @@ int main(void) {
         size2 = size + struct.unpack_from('<H', one, size + 4)[0] % 0x8000 + 12
         text, _ = client(Device(caps, one[:size] + one[size2:]), 'hf abc sniff --live', d)
         result('a packet is missing', '1 packets missing' in text)
+
+        poll = os.path.join(d, 'poll')
+        with open(poll, 'wb') as f:
+            f.write(polling(30))
+        data = wire(1, records=poll)[0]
+        text, _ = client(Device(caps, data), 'hf abc sniff --live; hf abc list -1', d)
+        x = lines(text)
+        result('unanswered polling is counted', '90 polling commands without' in text and len(x) == 4 + 94, '%d lines' % (len(x) - 94))
+        text, _ = client(Device(caps, data), 'hf abc sniff --live --all', d)
+        result('--all shows it', len(lines(text)) == 94 and 'polling commands without' not in text)
+        text, _ = client(Device(caps, data), 'hf abc sniff --live --us', d)
+        result('--us', 'microseconds' in text)
+
+        file = os.path.join(d, 'live')
+        client(Device(caps, wire(100)[0], wait=True), 'hf abc sniff --live -f ' + file, d, gone=4)
+        with open(file + '.trace', 'rb') as f:
+            result('file, the device goes away', f.read() == want)
+
+        for name, signal, words in (
+            ('signal is fine', (100, 0, 20), None),
+            ('signal too strong', (100, 50, 20), 'Signal too strong'),
+            ('card too weak', (100, 0, 3), 'Type A card too weak'),
+        ):
+            text, _ = client(Device(caps, wire(1, signal=signal)[0]), 'hf abc sniff --live', d)
+            result(name, words in text if words else 'too' not in text)
+        text, _ = client(Device(caps, one), 'hf abc sniff -f ' + file, d)
+        result('--file without --live', 'This needs' in text)
 
         dev = Device(caps, one, wait=True)
         text, ended = client(dev, 'hf abc sniff --live', d, enter=2)

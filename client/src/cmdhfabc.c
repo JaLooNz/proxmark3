@@ -17,7 +17,6 @@
 //-----------------------------------------------------------------------------
 #include "cmdhfabc.h"
 
-#include "cliparser.h"
 #include "cmdhf14ab.h"
 #include "cmdparser.h"
 #include "cmdtrace.h"
@@ -31,25 +30,7 @@ static int CmdHFABCList(const char *Cmd) {
 }
 
 static int CmdHFABCSniff(const char *Cmd) {
-    CLIParserContext *ctx;
-    CLIParserInit(&ctx, "hf abc sniff",
-                  "Sniff a reader that polls for ISO14443-A, B and FeliCa, and the cards that answer it.\n"
-                  "Type A and B as in `hf 14ab sniff`: the card side follows the last polling command.\n"
-                  "FeliCa at 212 / 424 kbit/s, each frame on its own, from its sync code.\n"
-                  "Use `hf abc list` to view collected data.",
-                  "hf abc sniff\n"
-                  "hf abc sniff --live     -> show the frames as they come, USB only"
-                 );
-    void *argtable[] = {
-        arg_param_begin,
-        arg_lit0("l", "live", "show the frames as they come, and keep them in the client"),
-        arg_param_end
-    };
-    CLIExecWithReturn(ctx, Cmd, argtable, true);
-    const bool live = arg_get_lit(ctx, 1);
-    CLIParserFree(ctx);
-
-    return hf_14ab_sniff(true, live, "hf abc");
+    return hf_14ab_sniff(Cmd, true, "hf abc");
 }
 
 static command_t CommandTable[] = {

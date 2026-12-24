@@ -22,9 +22,10 @@
 #define __SNIFF_LIVE_H
 
 #include "common.h"
+#include "pm3_cmd.h"
 
-// cmd: of the packets. False if the host is not on USB
-bool SniffLiveStart(uint16_t cmd);
+// cmd: of the packets, signal: fills in how good it is, called for each packet. False if the host is not on USB
+bool SniffLiveStart(uint16_t cmd, void (*signal)(sniff_signal_t *));
 // Whenever there is nothing else to do. It never waits, and takes some microseconds
 void SniffLivePump(void);
 // LogTrace() had no room for a frame

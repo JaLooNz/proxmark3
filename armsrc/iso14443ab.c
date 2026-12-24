@@ -64,7 +64,6 @@
 #define SNIFF14AB_NEGO_A  94
 #define SNIFF14AB_NEGO_B  195
 #define SNIFF14AB_ANSWER  17    // words after the reader, no card answers before
-#define SNIFF14AB_WEAK    5     // ADC steps, below them answers get lost
 #define SNIFF14AB_TAG_A_DELAY (3 + 14 + 8)  // as DELAY_TAG_AIR2ARM_AS_SNIFFER in iso14443a.c
 
 // Two or more type A cards answer bit for bit in step. Where they differ the bit is modulated
@@ -156,6 +155,8 @@ static struct {
     uint32_t lv_sum[2];
     uint32_t lv_min[2];
     uint32_t lv_max[2];
+    uint32_t lv_told[2];        // lv_cnt and lv_sum at the last live packet
+    uint32_t lv_sum_told[2];
     uint8_t idle;               // words since the reader sent
     uint32_t waits;             // times a card could answer
     uint32_t waits_pinned;      // and the ADC was at its rail
@@ -1023,6 +1024,18 @@ static void sniff14ab_hbr_init(uint8_t *cmd, uint8_t *cmd_par, uint8_t *resp, ui
     sniff14ab_hbr_reset();
 }
 
+// for the live frames
+static void sniff14ab_signal(sniff_signal_t *s) {
+    s->waits = s_ab.waits;
+    s->pinned = s_ab.waits_pinned;
+    for (uint8_t i = 0; i < 2; i++) {
+        const uint32_t n = s_ab.lv_cnt[i] - s_ab.lv_told[i];
+        s->level[i] = n ? MAX(1, MIN(255, (s_ab.lv_sum[i] - s_ab.lv_sum_told[i]) / n / 8)) : 0;
+        s_ab.lv_told[i] = s_ab.lv_cnt[i];
+        s_ab.lv_sum_told[i] = s_ab.lv_sum[i];
+    }
+}
+
 int SniffIso14443ab(bool felica, bool live) {
 
     LEDsoff();
@@ -1079,7 +1092,7 @@ int SniffIso14443ab(bool felica, bool live) {
         return PM3_EIO;
     }
 
-    if (live && SniffLiveStart(CMD_HF_ISO14443AB_LIVE) == false) {
+    if (live && SniffLiveStart(CMD_HF_ISO14443AB_LIVE, sniff14ab_signal) == false) {
         DbpString(_YELLOW_("Live frames need USB") ", they come at the end");
         live = false;
     }
@@ -1179,7 +1192,7 @@ int SniffIso14443ab(bool felica, bool live) {
         Dbprintf(_YELLOW_("  Signal too strong") ", at the limit of the ADC in %u of %u places for an answer. Move the antenna away from the reader", s_ab.waits_pinned, s_ab.waits);
     }
     for (uint8_t i = 0; i < 2; i++) {
-        if (s_ab.lv_cnt[i] && s_ab.lv_sum[i] / s_ab.lv_cnt[i] / 8 < SNIFF14AB_WEAK) {
+        if (s_ab.lv_cnt[i] && s_ab.lv_sum[i] / s_ab.lv_cnt[i] / 8 < SNIFF_LEVEL_WEAK) {
             Dbprintf(_YELLOW_("  Type %c card too weak") ", answers get lost. Move the antenna closer to the card", 'A' + i);
         }
     }

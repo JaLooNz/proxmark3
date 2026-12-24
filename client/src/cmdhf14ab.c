@@ -34,18 +34,59 @@ static int CmdHF14ABList(const char *Cmd) {
     return CmdTraceListAlias(Cmd, "hf 14ab", "14ab -c");
 }
 
-int hf_14ab_sniff(bool felica, bool live, const char *group) {
+int hf_14ab_sniff(const char *Cmd, bool felica, const char *group) {
+    char help[600], example[700], name[20];
+    snprintf(name, sizeof(name), "%s sniff", group);
+    snprintf(help, sizeof(help),
+             "Sniff a reader that polls for ISO14443-A%s, and the cards that answer it.\n"
+             "The card side follows the last polling command: REQA / WUPA / VASUP-A or REQB / WUPB / VASUP-B.\n"
+             "Nothing is recorded before the first one.%s\n"
+             "Use `%s list` to view collected data, `%s list -1` after a sniff with `--live`.",
+             felica ? ", B and FeliCa" : " and B", felica ? " FeliCa frames at 212 / 424 kbit/s are, each on its own." : "", group, group);
+    snprintf(example, sizeof(example),
+             "%s\n"
+             "%s --live           -> show the frames as they come, USB only\n"
+             "%s --live --us -f mysniff    -> times in us, and a file that has all of it whatever happens",
+             name, name, name);
+
+    CLIParserContext *ctx;
+    CLIParserInit(&ctx, name, help, example);
+    void *argtable[] = {
+        arg_param_begin,
+        arg_lit0("l", "live", "show the frames as they come, and keep them in the client"),
+        arg_lit0("a", "all", "live: show polling commands without an answer too, not their number"),
+        arg_lit0("u", "us", "live: times in microseconds"),
+        arg_str0("f", "file", "<fn>", "live: write the frames to this file as they come"),
+        arg_param_end
+    };
+    CLIExecWithReturn(ctx, Cmd, argtable, true);
+    sniff_live_options_t opt = {0};
+    opt.on = arg_get_lit(ctx, 1);
+    opt.all = arg_get_lit(ctx, 2);
+    opt.us = arg_get_lit(ctx, 3);
+    int fnlen = 0;
+    CLIParamStrToBuf(arg_get_str(ctx, 4), (uint8_t *)opt.file, FILE_PATH_SIZE, &fnlen);
+    CLIParserFree(ctx);
+
+    const bool live = opt.on;
+    if (live == false && (opt.all || opt.us || fnlen)) {
+        PrintAndLogEx(WARNING, "This needs `" _YELLOW_("--live") "`");
+        return PM3_EINVARG;
+    }
+    sniff_live_state_t s;
+    if (live) {
+        const int res = sniff_live_start(&s, felica ? PROTO_ABC : PROTO_14443AB, &opt);
+        if (res != PM3_SUCCESS) {
+            return res;
+        }
+    }
+
     uint8_t flags = (felica ? SNIFF_14443AB_FELICA : 0) | (live ? SNIFF_14443AB_LIVE : 0);
     PacketResponseNG resp;
     clearCommandBuffer();
     SendCommandNG(CMD_HF_ISO14443AB_SNIFF, &flags, sizeof(flags));
 
     PrintAndLogEx(INFO, "Press " _GREEN_("pm3 button") " or " _GREEN_("<Enter>") " to abort sniffing");
-
-    sniff_live_state_t s;
-    if (live) {
-        sniff_live_start(&s, felica ? PROTO_ABC : PROTO_14443AB);
-    }
 
     bool stopping = false;
     bool more = false;          // lines to print
@@ -90,25 +131,7 @@ int hf_14ab_sniff(bool felica, bool live, const char *group) {
 }
 
 static int CmdHF14ABSniff(const char *Cmd) {
-    CLIParserContext *ctx;
-    CLIParserInit(&ctx, "hf 14ab sniff",
-                  "Sniff a reader that polls for ISO14443-A and B, and the cards that answer it.\n"
-                  "The card side follows the last polling command: REQA / WUPA / VASUP-A or\n"
-                  "REQB / WUPB / VASUP-B. Nothing is recorded before the first one.\n"
-                  "Use `hf 14ab list` to view collected data.",
-                  "hf 14ab sniff\n"
-                  "hf 14ab sniff --live     -> show the frames as they come, USB only"
-                 );
-    void *argtable[] = {
-        arg_param_begin,
-        arg_lit0("l", "live", "show the frames as they come, and keep them in the client"),
-        arg_param_end
-    };
-    CLIExecWithReturn(ctx, Cmd, argtable, true);
-    const bool live = arg_get_lit(ctx, 1);
-    CLIParserFree(ctx);
-
-    return hf_14ab_sniff(false, live, "hf 14ab");
+    return hf_14ab_sniff(Cmd, false, "hf 14ab");
 }
 
 static command_t CommandTable[] = {

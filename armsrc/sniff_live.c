@@ -48,6 +48,7 @@ typedef struct {
 static struct {
     live_head_t head;
     uint16_t cmd;
+    void (*signal)(sniff_signal_t *);
     const uint8_t *data;
     uint32_t data_end;      // of the packet: head, data, a byte if needed, postamble
     uint32_t end;
@@ -93,6 +94,7 @@ static void packet(uint32_t len) {
     h->live.seq = s_live.seq++;
     h->live.lost = s_live.lost;
     h->live.len = len;
+    s_live.signal(&h->live.signal);
 
     s_live.sent += len;
     s_live.last = GetTickCount();
@@ -149,12 +151,13 @@ static bool pump(bool flush) {
     return true;
 }
 
-bool SniffLiveStart(uint16_t cmd) {
+bool SniffLiveStart(uint16_t cmd, void (*signal)(sniff_signal_t *)) {
     memset(&s_live, 0, sizeof(s_live));
     if (g_reply_via_usb == false || g_reply_via_fpc || async_usb_write_start() != PM3_SUCCESS) {
         return false;
     }
     s_live.cmd = cmd;
+    s_live.signal = signal;
     // an empty one tells the client that this firmware can do it
     packet(0);
     return true;

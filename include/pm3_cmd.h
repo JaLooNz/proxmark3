@@ -132,13 +132,24 @@ typedef struct {
     PacketResponseNGPostamble foopost; // Probably not at that offset!
 } PACKED PacketResponseNGRaw;
 
+// How good the signal is during a sniff
+typedef struct {
+    uint32_t waits;     // times so far that a card could answer
+    uint32_t pinned;    // and the signal was at the limit of the ADC
+    uint8_t level[2];   // type A and B cards, ADC steps, mean since the last packet, 0 no answer
+} PACKED sniff_signal_t;
+
 // Frames of a sniff while it runs. Whole records of the trace follow, tracelog_hdr_t, and maybe a byte
 // that is not in len
 typedef struct {
     uint32_t seq;       // counts from 0
     uint32_t lost;      // frames so far that did not fit in the memory, the host was too slow
+    sniff_signal_t signal;
     uint16_t len;       // of the records after this
 } PACKED sniff_live_t;
+
+// ADC steps, a card with less is too weak, answers get lost
+#define SNIFF_LEVEL_WEAK        5
 
 // flags of CMD_HF_ISO14443AB_SNIFF
 #define SNIFF_14443AB_FELICA    0x01

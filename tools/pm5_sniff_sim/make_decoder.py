@@ -111,7 +111,8 @@ miller = cut(
     "//=============================================================================\n// Finally, a `sniffer'",
 )
 parts.append(re.sub(r'\bDemod\b', 'DemA', re.sub(r'\bUart\b', 'UartA', miller)))
-parts.append(cut(iso14443ab, '#define SNIFF14AB_NONE', 'int SniffIso14443ab('))
+end = '// for the live frames' if '// for the live frames' in iso14443ab else 'int SniffIso14443ab('
+parts.append(cut(iso14443ab, '#define SNIFF14AB_NONE', end))
 
 if fast:
     init = 'sniff14ab_hbr_init(y[0], y[1], y[2], y[3]);'

@@ -132,6 +132,14 @@ static bool async_usb_write_requestWrite(void) {
 #include <string.h>
 
 //SOURCE
+static uint32_t tw, tp;
+static uint8_t tl_a;
+static void signal_(sniff_signal_t *s) {
+    s->waits = tw;
+    s->pinned = tp;
+    s->level[0] = tl_a;
+    s->level[1] = 0;
+}
 static uint8_t* ref;
 static uint32_t rn;
 static uint32_t lost_true;
@@ -172,7 +180,7 @@ static int stress(void) {
         int rate = (int[]){100, 700, 5000, 30000}[(t / 5) % 4];
         wire = malloc(1 << 25);
         ref = malloc(1 << 25);
-        if (!SniffLiveStart(0x1425)) {
+        if (!SniffLiveStart(0x1425, signal_)) {
             return 1;
         }
         uint32_t next = 0;
@@ -236,7 +244,11 @@ static int stream(char** v) {
     static uint8_t in[1 << 24];
     int n = fread(in, 1, sizeof in, f);
     int rep = atoi(v[3]), stall = atoi(v[4]);
-    SniffLiveStart(0x1425);
+    // the signal: times a card could answer, of them pinned, level
+    tw = atoi(v[5]);
+    tp = atoi(v[6]);
+    tl_a = atoi(v[7]);
+    SniffLiveStart(0x1425, signal_);
     for (int r = 0; r < rep; r++) {
         for (int p = 0; p < n;) {
             tracelog_hdr_t* h = (void*)(in + p);
@@ -266,5 +278,5 @@ static int stream(char** v) {
     return 0;
 }
 int main(int c, char** v) {
-    return c > 4 ? stream(v) : stress();
+    return c > 7 ? stream(v) : stress();
 }
