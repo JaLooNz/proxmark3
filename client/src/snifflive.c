@@ -32,6 +32,7 @@
 
 #define LINES       50      // before the next look at what came
 #define STATUS_MS   250     // between two updates of the count of polling commands
+#define FIELD_MS    500     // a reader that polls may turn its field off in between, that is no news
 #define PLACES      5       // for an answer, before the signal is judged
 
 // from the communication thread to the one that prints
@@ -48,6 +49,9 @@ static struct {
     uint32_t waits_seen;
     uint32_t pinned_seen;
     uint8_t level[2];       // the latest
+    bool field;             // of the reader
+    uint32_t field_mv;
+    uint64_t field_at;      // when it came or went
     uint8_t *data;
     uint32_t len;
     uint32_t size;
@@ -76,6 +80,24 @@ void sniff_live_packet(const PacketResponseNG *resp) {
         for (uint8_t i = 0; i < 2; i++) {
             if (h.signal.level[i]) {
                 gs_live.level[i] = h.signal.level[i];
+            }
+        }
+
+        // changes of the field behind the records, from a firmware that watches it
+        const uint8_t *more = resp->data.asBytes + sizeof(h) + h.len;
+        const uint32_t more_len = resp->length - sizeof(h) - h.len;
+        sniff_field_t f;
+        if (more_len > sizeof(f)) {
+            memcpy(&f, more, sizeof(f));
+            if (f.magic == SNIFF_FIELD_MAGIC && f.count && sizeof(f) + f.count * sizeof(sniff_field_change_t) <= more_len) {
+                sniff_field_change_t c;
+                memcpy(&c, more + sizeof(f) + (f.count - 1) * sizeof(c), sizeof(c));
+                const bool on = (c.level & SNIFF_FIELD_ON);
+                if (on != gs_live.field) {
+                    gs_live.field_at = msclock();
+                }
+                gs_live.field = on;
+                gs_live.field_mv = (c.level & ~SNIFF_FIELD_ON) * 10;
             }
         }
 
@@ -129,6 +151,9 @@ int sniff_live_start(sniff_live_state_t *s, uint8_t protocol, const sniff_live_o
     gs_live.waits_seen = 0;
     gs_live.pinned_seen = 0;
     memset(gs_live.level, 0, sizeof(gs_live.level));
+    gs_live.field = false;
+    gs_live.field_mv = 0;
+    gs_live.field_at = 0;
     gs_live.len = 0;
     pthread_mutex_unlock(&gs_live.mutex);
 
@@ -207,6 +232,19 @@ static void tell_signal(sniff_live_state_t *s, uint32_t waits, uint32_t pinned, 
     }
 }
 
+static void tell_field(sniff_live_state_t *s, bool on, uint32_t mv, uint64_t at) {
+    if (on == s->field || ((s->polls || s->held) && msclock() - at < FIELD_MS)) {
+        return;
+    }
+    tell_polls(s, true);
+    if (on) {
+        PrintAndLogEx(INFO, "Reader field is " _GREEN_("on") ", %u mV at the antenna", mv);
+    } else {
+        PrintAndLogEx(INFO, "Reader field is " _YELLOW_("off"));
+    }
+    s->field = on;
+}
+
 int sniff_live_print(sniff_live_state_t *s) {
     pthread_mutex_lock(&gs_live.mutex);
     const uint32_t missing = gs_live.missing;
@@ -221,6 +259,9 @@ int sniff_live_print(sniff_live_state_t *s) {
     }
     uint8_t level[2];
     memcpy(level, gs_live.level, sizeof(level));
+    const bool field = gs_live.field;
+    const uint32_t field_mv = gs_live.field_mv;
+    const uint64_t field_at = gs_live.field_at;
     bool ok = (gs_live.no_memory == false);
     if (gs_live.len) {
         ok = AppendTraceBuffer(gs_live.data, gs_live.len) && ok;
@@ -273,6 +314,9 @@ int sniff_live_print(sniff_live_state_t *s) {
     }
     tell_polls(s, false);
     tell_signal(s, waits, pinned, level);
+    if (lines) {
+        tell_field(s, field, field_mv, field_at);
+    }
     return (lines == 0) ? 1 : 0;
 }
 

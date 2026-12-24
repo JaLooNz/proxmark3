@@ -38,6 +38,7 @@
 #include "pm5_sniff_hbr.h"
 #include "pm5_sniffimg.h"
 #include "protocols.h"
+#include "sniff_field.h"
 #include "sniff_live.h"
 #include "ticks_apis.h"
 #include "usb_cdc_apis.h"
@@ -1084,6 +1085,7 @@ int SniffIso14443ab(bool felica, bool live) {
     SetAdcMuxFor(ADC_MUXSEL_HIPKD);
     FpgaWriteConfWord(FPGA_MAJOR_MODE_HF_ISO14443AB | (felica ? FPGA_HF_ISO14443AB_FELICA : 0));
     SpinDelay(50);
+    SniffFieldStart();
     FpgaSetupSsc(FPGA_MAJOR_MODE_HF_ISO14443AB);
 
     if (FpgaSetupSscRxDmaRepeat((uint8_t *)dma->buf, DMA_BUFFER_SIZE) == false) {
@@ -1092,7 +1094,12 @@ int SniffIso14443ab(bool felica, bool live) {
         return PM3_EIO;
     }
 
-    if (live && SniffLiveStart(CMD_HF_ISO14443AB_LIVE, sniff14ab_signal) == false) {
+    const sniff_live_source_t source = {
+        .signal = sniff14ab_signal,
+        .more_pending = SniffFieldPending,
+        .more_take = SniffFieldTake,
+    };
+    if (live && SniffLiveStart(CMD_HF_ISO14443AB_LIVE, &source) == false) {
         DbpString(_YELLOW_("Live frames need USB, BLE or Wi-Fi") ", they come at the end");
         live = false;
     }
@@ -1114,6 +1121,7 @@ int SniffIso14443ab(bool felica, bool live) {
                 res = PM3_ENOTIMPL;
                 break;
             }
+            SniffFieldWatch(s_ab.words * SNIFF14AB_WORD);
             if (live) {
                 SniffLivePump();
             }
@@ -1185,6 +1193,7 @@ int SniffIso14443ab(bool felica, bool live) {
                      s_ab.lv_min[i] / 8, s_ab.lv_sum[i] / s_ab.lv_cnt[i] / 8, s_ab.lv_max[i] / 8, s_ab.lv_cnt[i]);
         }
     }
+    SniffFieldPrint();
     // the card frames of A and B have a level each
     const uint32_t answers = s_ab.lv_cnt[0] + s_ab.lv_cnt[1];
     Dbprintf("  Commands............... %u, %u with an answer", s_ab.waits, answers);

@@ -24,8 +24,15 @@
 #include "common.h"
 #include "pm3_cmd.h"
 
-// cmd: of the packets, signal: fills in how good it is, called for each packet. False if the host is not on USB, BLE or Wi-Fi
-bool SniffLiveStart(uint16_t cmd, void (*signal)(sniff_signal_t *));
+// What goes with the records of a packet
+typedef struct {
+    void (*signal)(sniff_signal_t *);                   // how good it is, for each packet
+    uint32_t (*more_pending)(void);                     // more to send, NULL if there never is
+    uint32_t (*more_take)(uint8_t *to, uint32_t max);   // up to max bytes of it, that stand behind the records
+} sniff_live_source_t;
+
+// cmd: of the packets. False if the host is not on USB, BLE or Wi-Fi
+bool SniffLiveStart(uint16_t cmd, const sniff_live_source_t *source);
 // Whenever there is nothing else to do. It never waits, and takes some microseconds
 void SniffLivePump(void);
 // LogTrace() had no room for a frame

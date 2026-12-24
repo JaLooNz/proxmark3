@@ -38,7 +38,8 @@
 #include "usb_cdc_apis.h"
 
 #define CHUNK           64      // a USB packet
-#define DATA_MAX(size)  ((size) - sizeof(sniff_live_t) - 1)
+#define MORE_MAX        64      // bytes behind the records
+#define DATA_MAX(size)  ((size) - sizeof(sniff_live_t) - MORE_MAX - 1)
 #define ENOUGH          1024    // bytes that go at once, less of them
 #define DELAY_MS        20      // after this time
 #define DELAY_AIR_MS    100     // a frame costs more there
@@ -55,9 +56,11 @@ static struct {
     live_head_t head;
     uint16_t cmd;
     bool air;               // BLE or Wi-Fi, not USB
-    void (*signal)(sniff_signal_t *);
+    sniff_live_source_t source;
     const uint8_t *data;
-    uint32_t data_end;      // of the packet: head, data, a byte if needed, postamble
+    uint32_t records_end;   // of the packet: head, records
+    uint8_t more[MORE_MAX];
+    uint32_t data_end;      // and this, a byte if needed, postamble
     uint32_t end;
     uint32_t at;            // sent so far, end when there is no packet
     bool loaded;            // USB: 64 bytes wait for the endpoint, air: the frame has begun
@@ -86,17 +89,24 @@ static uint32_t records(uint32_t pending) {
     return n;
 }
 
+static uint32_t more_pending(void) {
+    return s_live.source.more_pending ? s_live.source.more_pending() : 0;
+}
+
 static void packet(uint32_t len) {
     live_head_t *h = &s_live.head;
     s_live.data = BigBuf_get_addr() + s_live.sent;
-    s_live.data_end = sizeof(live_head_t) + len;
+    s_live.records_end = sizeof(live_head_t) + len;
+    // only behind the last of the records, or it would be ahead of its time
+    const bool last = (s_live.sent + len == BigBuf_get_traceLen());
+    s_live.data_end = s_live.records_end + ((last && more_pending()) ? s_live.source.more_take(s_live.more, MORE_MAX) : 0);
     // a USB transfer ends with a packet of less than 64 bytes
     const bool pad = (s_live.air == false) && ((s_live.data_end + sizeof(PacketResponseNGPostamble)) % CHUNK) == 0;
     s_live.end = s_live.data_end + pad + sizeof(PacketResponseNGPostamble);
     s_live.at = 0;
 
     h->pre.magic = RESPONSENG_PREAMBLE_MAGIC;
-    h->pre.length = sizeof(sniff_live_t) + len + pad;
+    h->pre.length = s_live.data_end - sizeof(PacketResponseNGPreamble) + pad;
     h->pre.ng = true;
     h->pre.status = PM3_SUCCESS;
     h->pre.reason = PM3_REASON_UNKNOWN;
@@ -104,7 +114,7 @@ static void packet(uint32_t len) {
     h->live.seq = s_live.seq++;
     h->live.lost = s_live.lost;
     h->live.len = len;
-    s_live.signal(&h->live.signal);
+    s_live.source.signal(&h->live.signal);
 
     s_live.sent += len;
     s_live.last = GetTickCount();
@@ -114,8 +124,11 @@ static uint8_t byte_at(uint32_t i) {
     if (i < sizeof(live_head_t)) {
         return ((const uint8_t *)&s_live.head)[i];
     }
-    if (i < s_live.data_end) {
+    if (i < s_live.records_end) {
         return s_live.data[i - sizeof(live_head_t)];
+    }
+    if (i < s_live.data_end) {
+        return s_live.more[i - s_live.records_end];
     }
     if (i + 2 == s_live.end) {
         return RESPONSENG_POSTAMBLE_MAGIC & 0xFF;
@@ -187,7 +200,7 @@ static bool pump(bool flush) {
         s_live.moved = 0;
         return true;
     }
-    if (pending == 0) {
+    if (pending == 0 && more_pending() == 0) {
         return false;
     }
     if (flush == false && pending < ENOUGH && GetTickCountDelta(s_live.last) < (s_live.air ? DELAY_AIR_MS : DELAY_MS)) {
@@ -197,7 +210,7 @@ static bool pump(bool flush) {
     return true;
 }
 
-bool SniffLiveStart(uint16_t cmd, void (*signal)(sniff_signal_t *)) {
+bool SniffLiveStart(uint16_t cmd, const sniff_live_source_t *source) {
     memset(&s_live, 0, sizeof(s_live));
 #ifdef WITH_BWM_FORWARD
     s_live.air = g_reply_via_fpc;
@@ -206,7 +219,7 @@ bool SniffLiveStart(uint16_t cmd, void (*signal)(sniff_signal_t *)) {
         return false;
     }
     s_live.cmd = cmd;
-    s_live.signal = signal;
+    s_live.source = *source;
     // an empty one tells the client that this firmware can do it
     packet(0);
     return true;
@@ -259,7 +272,7 @@ void SniffLiveStop(void) {
         if (pumped) {
             continue;
         }
-        if (s_live.at == s_live.end && BigBuf_get_traceLen() == s_live.sent) {
+        if (s_live.at == s_live.end && BigBuf_get_traceLen() == s_live.sent && more_pending() == 0) {
             if (s_live.head.live.lost == s_live.lost && last == false) {
                 break;
             }

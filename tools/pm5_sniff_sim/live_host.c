@@ -141,6 +141,26 @@ static void signal_(sniff_signal_t *s) {
     s->level[0] = tl_a;
     s->level[1] = 0;
 }
+// what goes behind the records: here the frames so far, a number each
+static uint32_t more_n, more_first;
+static uint32_t more_pending_(void) {
+    return more_n;
+}
+static uint32_t more_take_(uint8_t *to, uint32_t max) {
+    const uint32_t n = MIN(more_n, (max - 2) / 6);
+    to[0] = 0x46;
+    to[1] = n;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t v = more_first++;
+        memcpy(to + 2 + 6 * i, &v, 4);
+        // the field: on, 5200 mV
+        to[2 + 6 * i + 4] = 0x08;
+        to[2 + 6 * i + 5] = 0x82;
+    }
+    more_n -= n;
+    return 2 + 6 * n;
+}
+static const sniff_live_source_t source_ = {signal_, more_pending_, more_take_};
 static uint8_t* ref;
 static uint32_t rn;
 static uint32_t lost_true;
@@ -177,11 +197,13 @@ static int stress(void) {
         un = 0;
         wn = rn = 0;
         lost_true = 0;
+        more_n = more_first = 0;
+        uint32_t more_all = 0, more_got = 0;
         speed = (int[]){20, 60, 400, 3000, -1}[t % 5];
         int rate = (int[]){100, 700, 5000, 30000}[(t / 5) % 4];
         wire = malloc(1 << 25);
         ref = malloc(1 << 25);
-        if (!SniffLiveStart(0x1425, signal_)) {
+        if (!SniffLiveStart(0x1425, &source_)) {
             return 1;
         }
         uint32_t next = 0;
@@ -194,6 +216,10 @@ static int stress(void) {
                     SniffLiveLost();
                 }
                 fr++;
+                if (t % 3 && rand() % 4 == 0 && more_n < 32) {
+                    more_n++;
+                    more_all++;
+                }
                 next = now_us + rand() % (2 * rate);
             } else {
                 SniffLivePump();
@@ -214,7 +240,14 @@ static int stress(void) {
             assert(l->seq == seq);
             seq++;
             lost = l->lost;
-            assert(l->len + sizeof(*l) == h->length || l->len + sizeof(*l) + 1 == h->length);
+            const uint32_t behind = h->length - sizeof(*l) - l->len;
+            const uint8_t *m = (const uint8_t *)(l + 1) + l->len;
+            if (behind > 1) {
+                assert(m[0] == 0x46 && behind - (2 + 6 * m[1]) <= 1);
+                for (int i = 0; i < m[1]; i++, more_got++) {
+                    assert(!memcmp(m + 2 + 6 * i, &more_got, 4));
+                }
+            }
             assert(h->length <= 4064);
             uint32_t tot = 10 + h->length + 2;
             assert(tot % 64);
@@ -224,7 +257,7 @@ static int stress(void) {
             p += tot;
             np++;
         }
-        bool ok = speed < 0 || (p == wn && q == rn && !memcmp(got, ref, q) && lost == lost_true);
+        bool ok = speed < 0 || (p == wn && q == rn && !memcmp(got, ref, q) && lost == lost_true && more_got == more_all);
         if (!ok) {
             bad++;
             printf("t%d speed%d rate%d q%u rn%u lost %u/%u p%u wn%u\n", t, speed, rate, q, rn, lost, lost_true, p, wn);
@@ -237,6 +270,7 @@ static int stress(void) {
     printf("%d bad of 400\n", bad);
     return bad;
 }
+static uint32_t c_more;
 static int stream(char** v) {
     speed = 20;
     wire = malloc(1 << 26);
@@ -249,7 +283,8 @@ static int stream(char** v) {
     tw = atoi(v[5]);
     tp = atoi(v[6]);
     tl_a = atoi(v[7]);
-    SniffLiveStart(0x1425, signal_);
+    more_n = c_more;
+    SniffLiveStart(0x1425, &source_);
     for (int r = 0; r < rep; r++) {
         for (int p = 0; p < n;) {
             tracelog_hdr_t* h = (void*)(in + p);
@@ -279,5 +314,6 @@ static int stream(char** v) {
     return 0;
 }
 int main(int c, char** v) {
+    c_more = c > 8 ? atoi(v[8]) : 0;
     return c > 7 ? stream(v) : stress();
 }

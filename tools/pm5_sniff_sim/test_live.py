@@ -162,6 +162,7 @@ def air_source():
         + read('armsrc', 'bwm_frame.c')
         + forward
         + 'bool bwm_fwd_negotiate_baud(uint32_t target) { return false; }\n'
+        + read('armsrc', 'sniff_live.h')
         + read('armsrc', 'sniff_live.c')
     )
     return read('tools', 'pm5_sniff_sim', 'live_air.c').replace('//SOURCE', re.sub(r'#include ["<][^\n]*', '', source))
@@ -194,10 +195,18 @@ def main():
         for name in ('PacketResponseNGPreamble', 'sniff_signal_t', 'sniff_live_t', 'tracelog_hdr_t'):
             end = header.index('} PACKED %s;' % name)
             types += header[header.rindex('typedef struct', 0, end) : end] + '} PACKED %s;\n' % name
-        source = re.sub(r'#include "[^"]*"\n', '', read('armsrc', 'sniff_live.c'))
+        source = re.search(r'typedef struct.*?sniff_live_source_t;\n', read('armsrc', 'sniff_live.h'), re.S)[0]
+        source += re.sub(r'#include "[^"]*"\n', '', read('armsrc', 'sniff_live.c'))
         cc(read('tools', 'pm5_sniff_sim', 'live_host.c').replace('//TYPES', types).replace('//SOURCE', source), host)
         r = subprocess.run([host], capture_output=True, text=True)
         result('sender, 400 random sniffs', r.returncode == 0, r.stdout.strip().split('\n')[-1])
+
+        field = os.path.join(d, 'field')
+        include = ('-I' + os.path.join(ROOT, 'include'), '-I' + os.path.join(ROOT, 'common'))
+        source = re.sub(r'#include "[^"]*"\n', '', read('armsrc', 'sniff_field.h') + read('armsrc', 'sniff_field.c'))
+        cc(read('tools', 'pm5_sniff_sim', 'field_host.c').replace('//SOURCE', source), field, '-DPM5', *include)
+        r = subprocess.run([field], capture_output=True, text=True)
+        result('reader field', r.returncode == 0, r.stdout.strip().split('\n')[-1] + r.stderr)
 
         air = os.path.join(d, 'air')
         include = ('-I' + os.path.join(ROOT, 'include'), '-I' + os.path.join(ROOT, 'common'))
@@ -242,10 +251,10 @@ int main(void) {
         )
         subprocess.run([os.path.join(build, 'testbench'), '1181'], cwd=d, capture_output=True)
 
-        def wire(repeat, stall=0, records=trace, signal=(100, 0, 20)):
+        def wire(repeat, stall=0, records=trace, signal=(100, 0, 20), more=0):
             out = os.path.join(d, 'wire')
             lost = subprocess.run(
-                [host, records, out, str(repeat), str(stall), *map(str, signal)], capture_output=True, text=True
+                [host, records, out, str(repeat), str(stall), *map(str, signal), str(more)], capture_output=True, text=True
             ).stdout
             with open(out, 'rb') as f:
                 return f.read(), int(lost)
@@ -300,6 +309,8 @@ int main(void) {
         ):
             text, _ = client(Device(caps, wire(1, signal=signal)[0]), 'hf abc sniff --live', d)
             result(name, words in text if words else 'too' not in text)
+        text, _ = client(Device(caps, wire(1, more=3)[0]), 'hf abc sniff --live; hf abc list -1', d)
+        result('reader field is told', '5200 mV' in text and len(lines(text)) == 2 * n)
         text, _ = client(Device(caps, one), 'hf abc sniff -f ' + file, d)
         result('--file without --live', 'This needs' in text)
 

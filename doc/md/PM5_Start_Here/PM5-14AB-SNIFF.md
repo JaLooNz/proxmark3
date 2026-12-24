@@ -283,6 +283,7 @@ and `trace export -1 -t abc` work on them. A sniff may be longer than the memory
   `90 polling commands without an answer`, the frames are in the client all the same. `--all` shows them.
 - *Signal too strong* and *Type A card too weak* come up while it runs, so the antenna can be moved until they
   are taken back. Too strong: at the limit of the ADC in 1 of 5 places for an answer. Too weak: less than 5 ADC steps.
+- The field of the reader: when it comes and goes. What it does between polling commands is left out.
 - `-f <file>` writes each frame to a `.trace` file as it comes. It has all of them even if the client or the
   device goes away. `trace load` reads it.
 - `--us` shows the times in microseconds.
@@ -298,6 +299,10 @@ without `--live` of the same reader have to give the same frames.
   the sniffer never waits. `bwm_fwd_writebuffer_sync()`, which the other commands use, would wait for up to 1 s.
 - `client/src/snifflive.c`: the communication thread stores the frames, so a console that is slow or frozen loses none.
 - The packets are `CMD_HF_ISO14443AB_LIVE` with `sniff_live_t` and whole trace records, see `include/pm3_cmd.h`.
+- `armsrc/sniff_field.c`: the ADC of the processor measures the antenna while the decoders are idle, 16 conversions of some 20 us, the
+  strongest counts. On from 1.0 V, off below 0.7 V, a new strength from a change of 0.2 V and an eighth. The changes stand behind the records of
+  a packet, with the time of the trace: `sniff_field_t`. Clients that do not know them skip them. A field that is off for less than 0.4 ms
+  is not seen. The limits are from the driver's scale, **not from a device**. A summary comes at the end of every sniff.
 - After 316 s the 32 bit time stamps start over. The list shows that, `trace check` and `trace export` count on.
 
 `tools/pm5_sniff_sim/test_live.py` tests both ends without a device: the sender against a host that is slow, stalls or

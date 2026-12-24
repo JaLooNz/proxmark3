@@ -148,6 +148,21 @@ typedef struct {
     uint16_t len;       // of the records after this
 } PACKED sniff_live_t;
 
+// Changes of the reader's field. They follow the records, a client that does not know them skips them:
+// sniff_field_t and the changes, in the order of their time
+typedef struct {
+    uint32_t time;      // as in the trace, carrier periods
+    uint16_t level;     // of the antenna, 10 mV, SNIFF_FIELD_ON
+} PACKED sniff_field_change_t;
+
+typedef struct {
+    uint8_t magic;      // SNIFF_FIELD_MAGIC
+    uint8_t count;
+} PACKED sniff_field_t;
+
+#define SNIFF_FIELD_MAGIC       0x46
+#define SNIFF_FIELD_ON          0x8000
+
 // ADC steps, a card with less is too weak, answers get lost
 #define SNIFF_LEVEL_WEAK        5
 

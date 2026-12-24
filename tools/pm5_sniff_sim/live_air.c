@@ -200,6 +200,8 @@ static void signal_(sniff_signal_t *s) {
     s->level[0] = 20;
 }
 
+static const sniff_live_source_t source_ = {.signal = signal_};
+
 static uint8_t *ref;                    // what did fit in the memory
 static uint32_t rn, lost_true, most;
 
@@ -237,7 +239,7 @@ static void start(void) {
     next_stall = now_us + rand() % 3000000;
     tracing = true;
     live_runs = true;
-    assert(SniffLiveStart(CMD_HF_ISO14443AB_LIVE, signal_));
+    assert(SniffLiveStart(CMD_HF_ISO14443AB_LIVE, &source_));
 }
 
 static void pump_(uint32_t us) {
