@@ -82,7 +82,7 @@ static void run(const char *name, uint32_t (*a)(uint32_t), uint32_t ms, bool tak
 static void expect(int i, double ms, bool on, uint32_t mv) {
     const double t = got[i].time / 13560.0;
     const uint32_t v = (got[i].level & 0x7FFF) * 10;
-    if (i >= n || t < ms - 0.6 || t > ms + 0.6 || !!(got[i].level & SNIFF_FIELD_ON) != on || v + v / 6 + 60 < mv || v > mv + mv / 6 + 60) {
+    if (i >= n || t < ms - 0.1 || t > ms + 0.1 || !!(got[i].level & SNIFF_FIELD_ON) != on || v + v / 6 + 60 < mv || v > mv + mv / 6 + 60) {
         printf("  %d: %.2f ms %d %u mV, not %.2f ms %d %u mV\n", i, t, !!(got[i].level & SNIFF_FIELD_ON), v, ms, on, mv);
         bad++;
     }

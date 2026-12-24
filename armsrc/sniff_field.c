@@ -39,6 +39,9 @@ static struct {
     uint32_t begin;         // time of the first of the samples
     uint8_t n;
     uint16_t top;           // strongest of them
+    uint32_t rise;          // time of the first of them that shows a field, if any
+    uint32_t fall;          // of the last sample ever that did
+    bool rose;
     bool known;
     bool on;
     uint32_t mv;            // told last
@@ -50,7 +53,7 @@ static struct {
     uint8_t count;
 } s_field;
 
-static void field_tell(uint32_t mv) {
+static void field_tell(uint32_t mv, uint32_t time) {
     sniff_field_change_t *c;
     if (s_field.count == CHANGES) {
         // nobody took them: the last one has to be right
@@ -59,7 +62,7 @@ static void field_tell(uint32_t mv) {
         c = &s_field.change[(s_field.first + s_field.count) % CHANGES];
         s_field.count++;
     }
-    c->time = s_field.begin;
+    c->time = time;
     c->level = (uint16_t)MIN(mv / 10, SNIFF_FIELD_ON - 1) | (s_field.on ? SNIFF_FIELD_ON : 0);
     s_field.mv = mv;
     s_field.told = s_field.begin;
@@ -79,8 +82,17 @@ RAMFUNC void SniffFieldWatch(uint32_t now) {
     if (s_field.n == 0) {
         s_field.begin = now;
         s_field.top = 0;
+        s_field.rose = false;
     }
     s_field.top = MAX(s_field.top, v);
+    // the samples tell when it came or went, all of them together whether it did
+    if (AdcRssiDataToMilliVolt(v, ADC_RSSI_CH_HF) >= (s_field.on ? OFF_MV : ON_MV)) {
+        if (s_field.rose == false) {
+            s_field.rise = now;
+        }
+        s_field.rose = true;
+        s_field.fall = now;
+    }
     if (++s_field.n < SAMPLES) {
         return;
     }
@@ -91,14 +103,15 @@ RAMFUNC void SniffFieldWatch(uint32_t now) {
     if (s_field.known == false || on != s_field.on) {
         s_field.went_on += on;
         s_field.went_off += (s_field.known && on == false);
+        const uint32_t time = s_field.known ? (on ? s_field.rise : s_field.fall) : s_field.begin;
         s_field.known = true;
         s_field.on = on;
-        field_tell(mv);
+        field_tell(mv, time);
         return;
     }
     const uint32_t step = (mv > s_field.mv) ? mv - s_field.mv : s_field.mv - mv;
     if (on && step > STEP_MV + s_field.mv / 8 && s_field.begin - s_field.told > STEP_TIME) {
-        field_tell(mv);
+        field_tell(mv, s_field.begin);
     }
 }
 

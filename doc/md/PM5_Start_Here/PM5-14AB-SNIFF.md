@@ -302,7 +302,8 @@ without `--live` of the same reader have to give the same frames.
 - `armsrc/sniff_field.c`: the ADC of the processor measures the antenna while the decoders are idle, 16 conversions of some 20 us, the
   strongest counts. On from 1.0 V, off below 0.7 V, a step from a change of 0.2 V and an eighth. The voltage
   depends on the place and the tuning of the antenna, it is good for steps but no field strength: the client tells on and off only. The changes stand behind the records of
-  a packet, with the time of the trace: `sniff_field_t`. Clients that do not know them skip them. A field that is off for less than 0.4 ms
+  a packet, with the time of the trace: `sniff_field_t`. Clients that do not know them skip them. The time is that of the first or last
+  conversion with a field, right to about 0.1 ms. A field that is off for less than 0.4 ms
   is not seen. The limits are from the driver's scale, **not from a device**. A summary comes at the end of every sniff.
 - After 316 s the 32 bit time stamps start over. The list shows that, `trace check` and `trace export` count on.
 
