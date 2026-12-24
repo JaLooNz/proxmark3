@@ -1,5 +1,5 @@
 <a id="Top"></a>
-# PM5: sniffing ISO14443-A and B together
+# PM5: sniffing ISO14443-A, B and FeliCa together
 
 `hf 14ab sniff` follows a reader that polls for both types. It listens to the reader for both
 all the time; the card side follows the last polling command (REQA, WUPA, VASUP-A or REQB, WUPB,
@@ -13,21 +13,54 @@ trace check -t 14ab
 trace export -t 14ab -f mytrace
 ```
 
-The sniffer is an FPGA image of its own, `fpga_pm5_hf_14ab`. The firmware carries it and loads it
+`hf abc sniff` listens for FeliCa as well, in the same session:
+
+```
+hf abc sniff
+hf abc list
+trace check -t abc
+trace export -t abc -f mytrace
+```
+
+The sniffer is an FPGA image of its own, `fpga_pm5_hf_abc`. The firmware carries it and loads it
 into the FPGA's SRAM for the time of the sniff. The FPGA's flash is not written, and the image in it
 is the stock one.
 
 | File | What |
 |---|---|
-| `fpga/pm5/fpga_pm5_hf_14ab.v` | top of the image, commands from the ARM |
+| `fpga/pm5/fpga_pm5_hf_abc.v` | top of the image, commands from the ARM |
 | `fpga/pm5/hi_iso14443ab.v` | reader slicers, polling command detectors, link to the ARM (the word format is there) |
 | `fpga/pm5/hi_iso14443ab_demod.v` | card demodulators |
+| `fpga/pm5/hi_flite_sniff.v` | FeliCa, reader and card |
 | `armsrc/iso14443ab.c` | decoders, trace |
+| `armsrc/felica_sniff.c` | FeliCa frames |
 | `client/src/tracecheck.c` | `trace check` |
+| `client/src/felicacheck.c` | its FeliCa part |
 | `client/src/traceexport.c` | `trace export` |
 
 212, 424 and 848 kbit/s are followed for both types and in both directions: the firmware reads the rates
 out of the PPS or ATTRIB and sets them once the card confirmed them. A polling command ends them.
+
+## FeliCa
+
+212 and 424 kbit/s, the rate is found per frame. Reader and card send the same frames and neither has
+a subcarrier, so there is one receiver for both, and it needs no polling command: it locks to the
+preamble, in either polarity, and starts with the sync code B2 4D. While a frame runs the type A and B
+decoders are off. A command has an even code and an answer an odd one, that is how the trace tells
+them apart. The time of a frame counts from 48 bits before the sync code; a longer preamble does not show.
+
+In simulation all frames came through at 212 and 424 kbit/s, 500 ppm off, with a modulation index of
+8 to 30 %, an approaching card and power steps, also in sessions that change between A, B and FeliCa.
+Frames are lost with a card at the edge of the ADC's resolution and with an antenna of a high Q, see the table below.
+
+`trace check` holds the FeliCa frames against JIS X 6319-4: length and CRC, answer code, IDm, bit rate,
+time slots of a polling, the maximum response time out of the card's PMm, and the number of blocks read.
+EMV Contactless has no FeliCa, so there is no verdict for it. Encrypted commands are not looked into.
+
+## The FPGA image
+
+It fills 84 % of the FPGA. It is synthesized without wide multiplexers, the placer finds no end with them.
+The firmware flash has no room for a third image, so this one replaces the one for A and B only.
 
 ## Results so far
 
@@ -38,26 +71,26 @@ Frames decoded without an error, in percent, the same signals for each version. 
 worse than what a reader and a card should make. *First* is the first version of the sniffer, *before* the one
 without the fixes below, *now* this one, in bold where it changed.
 
-| Signal | 106: first | 106: before | 106: now | 212 - 848: first | 212 - 848: before | 212 - 848: now |
-|---|---|---|---|---|---|---|
-| Normal | 98.0 | 100.0 | 100.0 | 99.1 | 98.7 | **99.1** |
-| Weak signal | 85.3 | 99.3 | 99.3 | 78.2 | 93.3 | **93.7** |
-| Strong signal | 86.7 | 100.0 | 100.0 | 77.1 | 96.7 | **97.1** |
-| High-Q antenna | 37.8 | 80.0 | **85.1** | 30.4 | 68.7 | **72.8** |
-| Damped antenna | 100.0 | 100.0 | 100.0 | 99.6 | 99.8 | 99.8 |
-| Detuned antenna | 49.8 | 96.4 | 96.4 | 47.0 | 82.0 | **82.7** |
-| AC coupling | 90.4 | 99.8 | **100.0** | 93.6 | 96.3 | **97.0** |
-| Card level | 77.6 | 85.3 | 85.3 | 64.6 | 75.5 | **76.0** |
-| Card approaching | 64.0 | 87.7 | 87.7 | 55.1 | 84.8 | **85.5** |
-| Reader power steps | 92.3 | 99.7 | 99.7 | 85.4 | 95.3 | **95.7** |
-| Clock off | 89.5 | 98.8 | 98.8 | 84.1 | 92.6 | **93.1** |
-| Limits of ISO/EMV | 76.7 | 96.3 | **96.5** | 68.4 | 87.2 | **87.5** |
-| Overdriven + slow recovery | 98.3 | 93.0 | **99.7** | 81.7 | 84.8 | **87.3** |
-| Modulation index over spec, normal | 100.0 | 100.0 | 100.0 | 93.8 | 98.6 | **99.5** |
-| Modulation index over spec, overdriven | 95.7 | 91.7 | **100.0** | 82.6 | 85.1 | **98.6** |
-| Modulation index under spec | 57.1 | 100.0 | 100.0 | 56.9 | 98.8 | **99.3** |
-| Card noise before answer (EMD) | 97.7 | 100.0 | 100.0 | 76.5 | 98.2 | **98.8** |
-| All | 82.1 | 95.8 | **96.7** | 73.3 | 89.8 | **91.1** |
+| Signal | 106: first | 106: before | 106: now | 212 - 848: first | 212 - 848: before | 212 - 848: now | FeliCa: before | FeliCa: now |
+|---|---|---|---|---|---|---|---|---|
+| Normal | 98.0 | 100.0 | 100.0 | 99.1 | 98.7 | **99.1** | 100.0 | 100.0 |
+| Weak signal | 85.3 | 99.3 | 99.3 | 78.2 | 93.3 | **93.7** | 100.0 | 100.0 |
+| Strong signal | 86.7 | 100.0 | 100.0 | 77.1 | 96.7 | **97.1** | 98.8 | **100.0** |
+| High-Q antenna | 37.8 | 80.0 | **85.1** | 30.4 | 68.7 | **72.8** | 94.0 | **96.0** |
+| Damped antenna | 100.0 | 100.0 | 100.0 | 99.6 | 99.8 | 99.8 | 100.0 | 100.0 |
+| Detuned antenna | 49.8 | 96.4 | 96.4 | 47.0 | 82.0 | **82.7** | 91.4 | 91.4 |
+| AC coupling | 90.4 | 99.8 | **100.0** | 93.6 | 96.3 | **97.0** | 100.0 | 100.0 |
+| Card level | 77.6 | 85.3 | 85.3 | 64.6 | 75.5 | **76.0** | 96.9 | 96.9 |
+| Card approaching | 64.0 | 87.7 | 87.7 | 55.1 | 84.8 | **85.5** | 97.9 | 97.9 |
+| Reader power steps | 92.3 | 99.7 | 99.7 | 85.4 | 95.3 | **95.7** | 100.0 | 100.0 |
+| Clock off | 89.5 | 98.8 | 98.8 | 84.1 | 92.6 | **93.1** | 100.0 | 100.0 |
+| Limits of ISO/EMV | 76.7 | 96.3 | **96.5** | 68.4 | 87.2 | **87.5** | - | - |
+| Overdriven + slow recovery | 98.3 | 93.0 | **99.7** | 81.7 | 84.8 | **87.3** | 99.6 | **100.0** |
+| Modulation index over spec, normal | 100.0 | 100.0 | 100.0 | 93.8 | 98.6 | **99.5** | 100.0 | 100.0 |
+| Modulation index over spec, overdriven | 95.7 | 91.7 | **100.0** | 82.6 | 85.1 | **98.6** | 95.7 | **100.0** |
+| Modulation index under spec | 57.1 | 100.0 | 100.0 | 56.9 | 98.8 | **99.3** | 100.0 | 100.0 |
+| Card noise before answer (EMD) | 97.7 | 100.0 | 100.0 | 76.5 | 98.2 | **98.8** | - | - |
+| All | 82.1 | 95.8 | **96.7** | 73.3 | 89.8 | **91.1** | 98.3 | **98.8** |
 
 Fixes, and the signals they help with:
 
@@ -69,6 +102,8 @@ Fixes, and the signals they help with:
 - Bytes of a type B reader at 212 kbit/s could look like the type A polling command 6A, and the card side changed over. A low of 60
   cycles is no pause. All signals at 212 - 848 kbit/s, the normal one too.
 - The first character of a REQB could show as a one byte answer of a type A card. *Mixed sessions A/B*, 5 false frames less in 5 sessions.
+- FeliCa: the clock tracking overflowed near full scale and moved off the bits. *Strong signal*, *High-Q antenna*, *Modulation index
+  over spec, overdriven*.
 
 What does not work:
 
@@ -91,6 +126,7 @@ Contactless Interface Specification v4.0 (January 2026). *Tested* means in simul
 | Type A pause, 106 kbit/s | t1 28 - 41 / fc, rise and fall times | meets, tested with random values |
 | Type A overshoot after a pause | to 10 % | not tested |
 | Type B modulation index | 7 - 15 % | meets, tested from 4 to 100 % |
+| FeliCa modulation index | 8 - 30 % | meets, tested from 5 to 100 % |
 | Type B rise and fall time | to 17 / fc | meets, tested to 16 / fc |
 | Type B SOF, EOF, EGT, TR0, TR1 | the ranges of EMV table A.6 | meets, tested with random values |
 | Load modulation amplitude | 22 / sqrt(H) mV and up | depends on the antenna and the distance. The subcarrier needs about 30 of the ADC's 1024 steps, peak to peak |
