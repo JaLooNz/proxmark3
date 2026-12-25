@@ -67,6 +67,9 @@ for m in (4, 8, 60):
 for m in (80, 110):
     for g in (1200, 10000):
         add('Strong card', f'{m} G{g}', mod=m, G=g)
+for m in (20, 40, 90):
+    for n in (5, 10, 20):
+        add('Noise', f'{m} n{n}', mod=m, noise=n)
 for a in (0.1, 0.25):
     for g in (1500, 4000):
         add('Card approaching', f'{a} G{g}', APP=a, G=g, mod=40)

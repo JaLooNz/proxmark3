@@ -80,7 +80,7 @@ typedef struct {
     uint16_t ring[SOFT_RING];   // amplitudes, newest at (slot - 1)
     uint32_t slot;              // slots so far
     uint16_t learned;           // slots since the reader went quiet
-    uint16_t noise;             // strongest of the first of them
+    uint32_t noise;             // sum of the first of them, then the mean of four
     uint8_t state;              // 0 learning, 1 waiting, 2 bits
     uint32_t next;              // the slot where the current bit ends
     uint32_t start;             // the slot where the start bit began
@@ -658,6 +658,10 @@ static void sniff14ab_soft_begin(uint32_t first) {
 
 #define SOFT(n) (a->ring[(n) & (SOFT_RING - 1)])
 
+static uint32_t sniff14ab_over(uint32_t v, uint32_t noise) {
+    return (v > noise) ? v - noise : 0;
+}
+
 // one slot, true when an answer is complete
 static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
     // 16 * sqrt(2) ^ n
@@ -669,12 +673,13 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
 
     if (a->state == 0) {
         // no answer within 1172 cycles of the last pause, the reader is active for 256 after it
-        a->noise = MAX(a->noise, v);
+        a->noise += v;
         // what is left of the pauses fades meanwhile
         if (a->learned == 24) {
             a->noise = 0;
         }
         if (++a->learned >= 46) {
+            a->noise = a->noise * 4 / 21;
             a->state = 1;
         }
         return false;
@@ -685,11 +690,14 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
         if (a->learned < 0xFFF0) {
             a->learned++;
         }
-        const uint32_t on = SOFT(n - 7) + SOFT(n - 6) + SOFT(n - 5) + SOFT(n - 4);
-        const uint32_t off = SOFT(n - 3) + SOFT(n - 2) + SOFT(n - 1) + v;
-        const uint32_t before = SOFT(n - 8) + SOFT(n - 9);
+        const uint32_t sum = SOFT(n - 7) + SOFT(n - 6) + SOFT(n - 5) + SOFT(n - 4);
+        const uint32_t on = sniff14ab_over(sum, a->noise);
+        const uint32_t off = sniff14ab_over(SOFT(n - 3) + SOFT(n - 2) + SOFT(n - 1) + v, a->noise);
+        const uint32_t before = sniff14ab_over(SOFT(n - 8) + SOFT(n - 9), a->noise / 2);
         // a 0 follows with its second half on, a 1 with its first: slot n may be either edge
-        if (on < 4 * 45 || on < 6 * a->noise || 2 * off > on || 4 * before > on) {
+        // most answers come early, noise has more time to look like one later
+        const uint32_t least = ((a->learned < 256) ? 3 : 6) * a->noise / 2;
+        if (sum < 4 * 45 || on < least || 2 * off > on || 4 * before > on) {
             return false;
         }
         // the grid: the first slot can be the tail of an edge, then the one after the fourth holds the rest of it
@@ -707,8 +715,8 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
         return false;
     }
     const uint32_t b = a->next - 8;
-    const uint32_t h1 = SOFT(b) + SOFT(b + 1) + SOFT(b + 2) + SOFT(b + 3);
-    const uint32_t h2 = SOFT(b + 4) + SOFT(b + 5) + SOFT(b + 6) + SOFT(b + 7);
+    const uint32_t h1 = sniff14ab_over(SOFT(b) + SOFT(b + 1) + SOFT(b + 2) + SOFT(b + 3), a->noise);
+    const uint32_t h2 = sniff14ab_over(SOFT(b + 4) + SOFT(b + 5) + SOFT(b + 6) + SOFT(b + 7), a->noise);
     const uint32_t hi = MAX(h1, h2);
     const uint32_t lo = MIN(h1, h2);
 
