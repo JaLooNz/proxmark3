@@ -154,11 +154,13 @@ static void reader_a(const uint8_t* d, int n, int crc, int bits, int log) {
     }
 }
 static double phase;
+static int superpose = 0;  // a second card's load modulation adds to the first (a collision)
 static void subcarrier(double a, double z, int inv) {
     for (int i = (int)ceil(a * ratio); i < z * ratio && i < MAX_SAMPLES; i++) {
         double c = (i / ratio - phase) / 16;
         c -= floor(c);
-        load[i] = ((c < .5) ^ inv) ? mod : 0;
+        double v = ((c < .5) ^ inv) ? mod : 0;
+        load[i] = superpose ? (load[i] > v ? load[i] : v) : v;  // where either card loads, the field dips
     }
 }
 static int noise_kind = 0;
@@ -559,6 +561,42 @@ static void session_c(int r, int cr) {
     }
     gap();
 }
+// a structured FeliCa transaction: Polling, Request Service, Read and Write Without Encryption, with
+// the standard command/response codes, the card's IDm echoed back, and success status flags.
+static void felica_txn(void) {
+    const int T = 64;  // 212 kbit/s
+    static const uint8_t idm[8] = {0x01, 0x2e, 0x3c, 0x11, 0x22, 0x33, 0x44, 0x55};
+    uint8_t d[64];
+    uint8_t pol[6] = {6, 0, 0xff, 0xff, 0, 0};
+    felica_frame(0, pol, 6, T, 0);
+    now += 2000;
+    uint8_t a[18] = {18, 1, 0x01, 0x2e, 0x3c, 0x11, 0x22, 0x33, 0x44, 0x55, 1, 0x20, 0x22, 4, 0x27, 0x67, 0x4e, 0xff};
+    felica_frame(1, a, 18, T, 0);  // Polling response: IDm + PMm
+    now += 3000;
+    // Request Service (0x02) / response (0x03): one node
+    d[0] = 13; d[1] = 0x02; memcpy(d + 2, idm, 8); d[10] = 1; d[11] = 0x09; d[12] = 0x00;
+    felica_frame(0, d, 13, T, 0); now += 2000;
+    d[0] = 13; d[1] = 0x03; memcpy(d + 2, idm, 8); d[10] = 1; d[11] = 0xff; d[12] = 0xff;
+    felica_frame(1, d, 13, T, 0); now += 3000;
+    // Read Without Encryption (0x06) / response (0x07): one service, one block, success
+    d[0] = 16; d[1] = 0x06; memcpy(d + 2, idm, 8); d[10] = 1; d[11] = 0x09; d[12] = 0x00; d[13] = 1; d[14] = 0x80; d[15] = 0x00;
+    felica_frame(0, d, 16, T, 0); now += 2000;
+    d[0] = 29; d[1] = 0x07; memcpy(d + 2, idm, 8); d[10] = 0x00; d[11] = 0x00; d[12] = 1;
+    for (int i = 0; i < 16; i++) { d[13 + i] = i; }
+    felica_frame(1, d, 29, T, 0); now += 3000;
+    // Write Without Encryption (0x08) / response (0x09): success
+    d[0] = 32; d[1] = 0x08; memcpy(d + 2, idm, 8); d[10] = 1; d[11] = 0x09; d[12] = 0x00; d[13] = 1; d[14] = 0x80; d[15] = 0x00;
+    for (int i = 0; i < 16; i++) { d[16 + i] = 0xA0 + i; }
+    felica_frame(0, d, 32, T, 0); now += 2000;
+    d[0] = 12; d[1] = 0x09; memcpy(d + 2, idm, 8); d[10] = 0x00; d[11] = 0x00;
+    felica_frame(1, d, 12, T, 0); now += 3000;
+    // Request System Code (0x0c) / response (0x0d): one system code (0003)
+    d[0] = 10; d[1] = 0x0c; memcpy(d + 2, idm, 8);
+    felica_frame(0, d, 10, T, 0); now += 2000;
+    d[0] = 13; d[1] = 0x0d; memcpy(d + 2, idm, 8); d[10] = 1; d[11] = 0x00; d[12] = 0x03;
+    felica_frame(1, d, 13, T, 0);
+    gap();
+}
 // WUPB, ATTRIB and four commands
 static void session_b(int r, int g) {
     reader_b(BYTES(0x05, 0, 8), 1);
@@ -587,6 +625,603 @@ static void session_b(int r, int g) {
         gap();
     }
 }
+// ---- full activation and part-4 scenarios ----------------------------------
+// A plain A00/B00/C10 session never runs anticollision or a part-4 transaction, so a
+// passive capture of it leaves the anticollision, activation, block-protocol, EMV and
+// field conformance cases unobserved. These scenarios drive those exchanges so the sniffer
+// sees them. Frames carry a CRC where the standard asks for one and none where it does not
+// (anticollision), matching reader_a/card_a's crc flag.
+static int bn;  // part-4 block number, toggles each exchange
+static uint8_t scratch[300];
+
+// one cascade level: anticollision command and answer, then the full SELECT and its SAK
+static void cascade_level(int sel, const uint8_t* cl5, int sak) {
+    uint8_t ac[2] = {sel, 0x20};
+    reader_a(ac, 2, 0, 0, 1);  // ANTICOLLISION command (no CRC)
+    card_a((uint8_t*)cl5, 5, 0);  // UID + BCC (no CRC)
+    uint8_t s[7] = {sel, 0x70, cl5[0], cl5[1], cl5[2], cl5[3], cl5[4]};
+    reader_a(s, 7, 1, 0, 1);  // SELECT (CRC_A)
+    uint8_t sk[1] = {sak};
+    card_a(sk, 1, 1);  // SAK (CRC_A)
+}
+
+// type A activation to part 4: poll, anticollision over the UID length, RATS/ATS, PPS
+static void activate_a(int uidlen, int iso4, int wup) {
+    uint8_t poll[1] = {wup ? 0x52 : 0x26};
+    reader_a(poll, 1, 0, 7, 1);  // REQA / WUPA short frame
+    uint8_t atqa[2] = {uidlen == 4 ? 0x04 : uidlen == 7 ? 0x44 : 0x84, 0x00};
+    card_a(atqa, 2, 0);  // ATQA (no CRC)
+    static const uint8_t uid[10] = {0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0xA8, 0x99};
+    uint8_t cl[5];
+    if (uidlen == 4) {
+        cl[0] = uid[0]; cl[1] = uid[1]; cl[2] = uid[2]; cl[3] = uid[3];
+        cl[4] = cl[0] ^ cl[1] ^ cl[2] ^ cl[3];
+        cascade_level(0x93, cl, iso4 ? 0x20 : 0x00);
+    } else if (uidlen == 7) {
+        cl[0] = 0x88; cl[1] = uid[0]; cl[2] = uid[1]; cl[3] = uid[2];
+        cl[4] = cl[0] ^ cl[1] ^ cl[2] ^ cl[3];
+        cascade_level(0x93, cl, 0x04);  // cascade bit: more UID follows
+        cl[0] = uid[3]; cl[1] = uid[4]; cl[2] = uid[5]; cl[3] = uid[6];
+        cl[4] = cl[0] ^ cl[1] ^ cl[2] ^ cl[3];
+        cascade_level(0x95, cl, iso4 ? 0x20 : 0x00);
+    } else {
+        cl[0] = 0x88; cl[1] = uid[0]; cl[2] = uid[1]; cl[3] = uid[2];
+        cl[4] = cl[0] ^ cl[1] ^ cl[2] ^ cl[3];
+        cascade_level(0x93, cl, 0x04);
+        cl[0] = 0x88; cl[1] = uid[3]; cl[2] = uid[4]; cl[3] = uid[5];
+        cl[4] = cl[0] ^ cl[1] ^ cl[2] ^ cl[3];
+        cascade_level(0x95, cl, 0x04);
+        cl[0] = uid[6]; cl[1] = uid[7]; cl[2] = uid[8]; cl[3] = uid[9];
+        cl[4] = cl[0] ^ cl[1] ^ cl[2] ^ cl[3];
+        cascade_level(0x97, cl, iso4 ? 0x20 : 0x00);
+    }
+    if (iso4) {
+        gap();
+        uint8_t rats[2] = {0xE0, 0x80};  // FSDI 8, CID 0
+        reader_a(rats, 2, 1, 0, 1);
+        uint8_t ats[4] = {0x04, 0x68, 0x81, 0x02};  // TL,T0(TB+TC,FSCI8),TB(FWI8,SFGI1),TC(CID)
+        card_a(ats, 4, 1);
+        now += 12000;  // start-up frame guard time after the ATS (exceeds SFGT for SFGI=1)
+        gap();
+        uint8_t pps[3] = {0xD0, 0x11, 0x00};  // PPS, PPS1 present, rates stay 106
+        reader_a(pps, 3, 1, 0, 1);
+        uint8_t ppsr[1] = {0xD0};
+        card_a(ppsr, 1, 1);
+    }
+    bn = 0;
+}
+
+// one part-4 exchange: reader I-block command, card I-block answer, block number toggles
+static void apdu_x(const uint8_t* c, int cn, const uint8_t* r, int rn) {
+    scratch[0] = 0x02 | (bn & 1);
+    memcpy(scratch + 1, c, cn);
+    reader_a(scratch, cn + 1, 1, 0, 1);
+    scratch[0] = 0x02 | (bn & 1);
+    memcpy(scratch + 1, r, rn);
+    card_a(scratch, rn + 1, 1);
+    bn++;
+    gap();
+}
+
+// as apdu_x, but the card asks for a waiting-time extension and the reader grants it
+static void apdu_wtx(const uint8_t* c, int cn, const uint8_t* r, int rn) {
+    scratch[0] = 0x02 | (bn & 1);
+    memcpy(scratch + 1, c, cn);
+    reader_a(scratch, cn + 1, 1, 0, 1);
+    uint8_t w[2] = {0xF2, 0x01};  // S(WTX) request, WTXM = 1
+    card_a(w, 2, 1);
+    reader_a(w, 2, 1, 0, 1);  // S(WTX) grant, same multiplier
+    scratch[0] = 0x02 | (bn & 1);
+    memcpy(scratch + 1, r, rn);
+    card_a(scratch, rn + 1, 1);
+    bn++;
+    gap();
+}
+
+static const uint8_t PPSE_C[] = {0x00, 0xA4, 0x04, 0x00, 0x0E, 0x32, 0x50, 0x41, 0x59, 0x2E, 0x53, 0x59, 0x53, 0x2E, 0x44, 0x44, 0x46, 0x30, 0x31, 0x00};
+static const uint8_t PPSE_R[] = {0x6F, 0x04, 0x84, 0x02, 0x50, 0x50, 0x90, 0x00};
+static const uint8_t AID_C[] = {0x00, 0xA4, 0x04, 0x00, 0x07, 0xA0, 0x00, 0x00, 0x00, 0x03, 0x10, 0x10, 0x00};
+static const uint8_t AID_R[] = {0x6F, 0x06, 0x84, 0x04, 0xA0, 0x00, 0x00, 0x03, 0x90, 0x00};
+static const uint8_t GPO_C[] = {0x80, 0xA8, 0x00, 0x00, 0x02, 0x83, 0x00, 0x00};
+static const uint8_t GPO_R[] = {0x77, 0x05, 0x82, 0x02, 0x39, 0x00, 0x90, 0x00};
+static const uint8_t GAC_C[] = {0x80, 0xAE, 0x80, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00};
+static const uint8_t GAC_R[] = {0x77, 0x04, 0x9F, 0x27, 0x01, 0x40, 0x90, 0x00};
+// READ RECORD, as an AFL names them: SFI 1 record 1, SFI 2 records 1 and 2. P2 = (SFI << 3) | 4.
+static const uint8_t RR1_C[] = {0x00, 0xB2, 0x01, 0x0C, 0x00};
+static const uint8_t RR1_R[] = {0x70, 0x03, 0x5A, 0x01, 0x10, 0x90, 0x00};
+static const uint8_t RR2_C[] = {0x00, 0xB2, 0x01, 0x14, 0x00};
+static const uint8_t RR2_R[] = {0x70, 0x03, 0x57, 0x01, 0x20, 0x90, 0x00};
+static const uint8_t RR3_C[] = {0x00, 0xB2, 0x02, 0x14, 0x00};
+static const uint8_t RR3_R[] = {0x70, 0x03, 0x8C, 0x01, 0x30, 0x90, 0x00};
+
+// chaining in both directions, acknowledged with R(ACK)
+static void chaining_demo(void) {
+    uint8_t p[24];
+    p[0] = 0x12 | (bn & 1);  // reader I-block, chaining
+    for (int i = 1; i < 24; i++) {
+        p[i] = i;
+    }
+    reader_a(p, 24, 1, 0, 1);
+    uint8_t ack[1] = {0xA2 | (bn & 1)};
+    card_a(ack, 1, 1);  // R(ACK)
+    uint8_t f[3] = {0x02 | (bn & 1), 0x5A, 0x00};
+    reader_a(f, 3, 1, 0, 1);  // final block
+    uint8_t q[24];
+    q[0] = 0x12 | (bn & 1);  // card I-block, chaining
+    for (int i = 1; i < 24; i++) {
+        q[i] = 0x80 + i;
+    }
+    card_a(q, 24, 1);
+    reader_a(ack, 1, 1, 0, 1);  // reader R(ACK)
+    uint8_t g[3] = {0x02 | (bn & 1), 0x90, 0x00};
+    card_a(g, 3, 1);
+    bn++;
+    gap();
+}
+
+static void deselect(void) {
+    uint8_t d[1] = {0xC2};
+    reader_a(d, 1, 1, 0, 1);  // S(DESELECT) request
+    card_a(d, 1, 1);  // S(DESELECT) response
+    gap();
+}
+
+// a reader command with a deliberately wrong parity bit, left unanswered
+static void bad_parity_cmd(void) {
+    uint8_t d[3] = {0x02 | (bn & 1), 0x00, 0xB4};
+    int n = 3;
+    uint16_t c = crc_a(d, n);
+    uint8_t f[5];
+    memcpy(f, d, n);
+    f[n++] = c;
+    f[n++] = c >> 8;
+    int b[80], k = 0;
+    for (int i = 0; i < n; i++) {
+        int p = 1;
+        for (int j = 0; j < 8; j++) {
+            b[k] = f[i] >> j & 1;
+            p ^= b[k++];
+        }
+        b[k++] = i == 1 ? !p : p;  // flip the parity bit of the second byte
+    }
+    pauses_a(b, k);
+    frame_end = pause_end;
+    note("A R", f, n);
+    now += 20000;
+    gap();
+}
+
+// a command whose CRC is wrong, left unanswered: drives "reaction to a broken frame"
+static void bad_crc_cmd(void) {
+    uint8_t f[6] = {0x02 | (bn & 1), 0x00, 0xB0, 0x00};
+    int n = 4;
+    uint16_t c = crc_a(f, n) ^ 0x0001;
+    f[n++] = c;
+    f[n++] = c >> 8;
+    reader_a(f, n, 0, 0, 1);  // send with the broken CRC, no card answer
+    gap();
+}
+
+// a lost answer recovered with R(NAK) then R(ACK)
+static void recovery(void) {
+    uint8_t q[3] = {0x02 | (bn & 1), 0x00, 0xCA};
+    reader_a(q, 3, 1, 0, 1);  // command, no card answer (lost)
+    now += 20000;  // reader waits out the frame waiting time, then recovers
+    uint8_t nak[1] = {0xB2 | (bn & 1)};
+    reader_a(nak, 1, 1, 0, 1);  // R(NAK)
+    uint8_t ack[1] = {0xA2 | (bn & 1)};
+    card_a(ack, 1, 1);  // R(ACK) resync
+    bn++;
+    gap();
+}
+
+static double fld_t[256];
+static int fld_on[256];
+static int fld_n = 0;
+static void field_event(int on) {
+    if (fld_n < 256) {
+        fld_t[fld_n] = now * ratio;  // sample index, the trace's timebase
+        fld_on[fld_n] = on;
+        fld_n++;
+    }
+}
+static void field_off(double dur) {
+    field_event(0);
+    fill(field, now, now + dur, 0.0);
+    now += dur;
+    field_event(1);
+}
+
+// a full type A transaction: activation, EMV selection, GPO, a WTX, chaining, deselect
+static void emv_transaction(void) {
+    now += 12000;  // start-up guard time after activation (exceeds SFGT for SFGI=1)
+    gap();
+    apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
+    apdu_x(AID_C, sizeof(AID_C), AID_R, sizeof(AID_R));
+    apdu_wtx(GPO_C, sizeof(GPO_C), GPO_R, sizeof(GPO_R));
+    // read the records named by the AFL
+    apdu_x(RR1_C, sizeof(RR1_C), RR1_R, sizeof(RR1_R));
+    apdu_x(RR2_C, sizeof(RR2_C), RR2_R, sizeof(RR2_R));
+    apdu_x(RR3_C, sizeof(RR3_C), RR3_R, sizeof(RR3_R));
+    // presence check: the reader polls the active card with an R-block, the card acknowledges
+    uint8_t rchk[1] = {(uint8_t)(0xB2 | (bn & 1))};
+    reader_a(rchk, 1, 1, 0, 1);
+    uint8_t rack[1] = {(uint8_t)(0xA2 | (bn & 1))};
+    card_a(rack, 1, 1);
+    gap();
+    apdu_x(GAC_C, sizeof(GAC_C), GAC_R, sizeof(GAC_R));
+    chaining_demo();
+    deselect();
+}
+
+// exception cases beyond the specifications: the reader (emulated) sends malformed, over-long and
+// out-of-sequence frames; a compliant card must stay silent. Drives the beyond-spec robustness group.
+static void scenario_exceptions(void) {
+    uint8_t req[1] = {0x26};
+    reader_a(req, 1, 0, 7, 1);
+    uint8_t atqa[2] = {0x04, 0x00};
+    card_a(atqa, 2, 0);
+    uint8_t ac[2] = {0x93, 0x20};
+    reader_a(ac, 2, 0, 0, 1);
+    uint8_t uid[5] = {0x04, 0x11, 0x22, 0x33, 0};
+    uid[4] = uid[0] ^ uid[1] ^ uid[2] ^ uid[3];
+    card_a(uid, 5, 0);
+    uint8_t sel[7] = {0x93, 0x70, uid[0], uid[1], uid[2], uid[3], uid[4]};
+    reader_a(sel, 7, 1, 0, 1);
+    uint8_t sak[1] = {0x20};
+    card_a(sak, 1, 1);
+    uint8_t rats[2] = {0xE0, 0x80};
+    reader_a(rats, 2, 1, 0, 1);
+    uint8_t ats[4] = {0x04, 0x62, 0x80, 0x02};  // T0 FSCI = 2 -> the card's frame size is 32 bytes
+    card_a(ats, 4, 1);
+    now += 12000;
+    gap();
+    bn = 0;
+    apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));  // one normal exchange as a baseline
+    // over-long: a reader block bigger than the card's 32-byte frame size; the card stays silent
+    uint8_t big[41];
+    big[0] = 0x02 | (bn & 1);
+    for (int i = 1; i < 41; i++) { big[i] = i; }
+    reader_a(big, 41, 1, 0, 1);
+    now += 20000; gap();
+    // reserved PCB (0x40 is not a valid I/R/S block); the card stays silent
+    uint8_t bad[3] = {0x40, 0x00, 0x00};
+    reader_a(bad, 3, 1, 0, 1);
+    now += 20000; gap();
+    // out of sequence: halt the card, then send a part-4 block; the card stays silent
+    uint8_t halt[2] = {0x50, 0x00};
+    reader_a(halt, 2, 1, 0, 1);
+    now += 20000;  // space the out-of-sequence block from the HALT so it decodes on its own
+    uint8_t seq[4] = {0x02, 0x00, 0xB0, 0x00};
+    reader_a(seq, 4, 1, 0, 1);
+    now += 20000; gap();
+}
+static void scenario_full(void) {
+    activate_a(7, 1, 0);
+    emv_transaction();
+    gap();
+    session_b(0, 0);  // type B activation and blocks, so both technologies are polled
+    gap();
+    field_off(220000);  // field power-off (~16 ms, longer than a reset)
+    now += 100000;      // field on and idle before the first command (guard after the field came)
+    activate_a(4, 1, 1);
+    apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
+    deselect();
+    gap();
+    field_off(100000);  // field reset between sessions (~7.4 ms, inside the reset window)
+    now += 100000;      // guard before the first command after the field returns
+    activate_a(4, 1, 1);  // WUPA re-poll after the field returns
+    apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
+    deselect();
+}
+
+static void emv_min(void) {
+    gap();
+    apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
+    apdu_x(AID_C, sizeof(AID_C), AID_R, sizeof(AID_R));
+}
+
+static void scenario_errors(void) {
+    activate_a(4, 1, 0);
+    gap();
+    bad_crc_cmd();
+    bad_parity_cmd();
+    recovery();
+    field_off(100000);
+    activate_a(4, 1, 1);
+    apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
+    field_off(8000);
+}
+
+// randomised stress: random UID length, random faults and gaps, to fuzz decode + grading
+static void scenario_random(void) {
+    int sessions = 2 + rand() % 3;
+    for (int s = 0; s < sessions; s++) {
+        int ul = (int[]){4, 7, 10}[rand() % 3];
+        activate_a(ul, 1, s > 0);
+        gap();
+        int cmds = 1 + rand() % 4;
+        for (int k = 0; k < cmds; k++) {
+            if (rand() % 4 == 0) {
+                bad_crc_cmd();
+            } else if (rand() % 4 == 0) {
+                recovery();
+            } else if (rand() % 3 == 0) {
+                apdu_wtx(GPO_C, sizeof(GPO_C), GPO_R, sizeof(GPO_R));
+            } else {
+                apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
+            }
+        }
+        if (rand() & 1) {
+            chaining_demo();
+        }
+        deselect();
+        field_off(3000 + rand() % 6000);
+    }
+}
+
+// ---- two cards answering at once (a collision), for stress and the collision cases ----------------
+// The sniffer sees one superimposed envelope, so two cards are modelled by writing both load
+// modulations into load[] (the second with superpose set, so where either card loads, the field dips).
+// dt offsets the second card in time (0 = same timing, large = different timing); dph shifts its
+// subcarrier phase (a fraction of the 16-cycle subcarrier period).
+static double emit_card_a(const uint8_t* f, int n, double start, double ph, int sup) {
+    superpose = sup;
+    phase = ph;
+    double t = start;
+    subcarrier(t, t + 64, 0);  // start of communication
+    t += 128;
+    for (int i = 0; i < n; i++) {
+        int p = 1;
+        for (int j = 0; j < 9; j++) {
+            int v = j < 8 ? (f[i] >> j & 1) : p;
+            p ^= v;
+            if (v) {
+                subcarrier(t, t + 64, 0);
+            } else {
+                subcarrier(t + 64, t + 128, 0);
+            }
+            t += 128;
+        }
+    }
+    superpose = 0;
+    return t;
+}
+static void two_card_a(const uint8_t* d1, int n1, const uint8_t* d2, int n2, int crc, double dt, double dph) {
+    uint8_t f1[300], f2[300];
+    memcpy(f1, d1, n1);
+    memcpy(f2, d2, n2);
+    if (crc) {
+        uint16_t c = crc_a(f1, n1);
+        f1[n1++] = c;
+        f1[n1++] = c >> 8;
+        c = crc_a(f2, n2);
+        f2[n2++] = c;
+        f2[n2++] = c >> 8;
+    }
+    double t0 = pause_end + 1172 + 64 * last_bit;
+    double e1 = emit_card_a(f1, n1, t0, t0, 0);               // card 1 writes the load
+    double e2 = emit_card_a(f2, n2, t0 + dt, t0 + dt + dph, 1);  // card 2 superimposed, offset in time and phase
+    frame_start = t0;
+    frame_end = e1 > e2 ? e1 : e2;
+    now = frame_end + 256;
+    note("A C", f1, n1);  // the intended bytes of card 1; the FPGA decodes the superposition
+}
+// two type B cards answering together; dt offsets the second (fractional dt also shifts its BPSK phase)
+static void two_card_b(const uint8_t* d1, int n1, const uint8_t* d2, int n2, double dt) {
+    double save = now;
+    card_b(d1, n1);
+    double e1 = now;
+    now = save + dt;
+    superpose = 1;
+    card_b(d2, n2);
+    superpose = 0;
+    if (e1 > now) {
+        now = e1;
+    }
+}
+
+// N cards answering together (a multi-card collision): card 0 writes the load, the rest superimpose,
+// each offset in time by k*dt and in subcarrier phase by k*dph.
+static void n_card_a(uint8_t cards[][7], const int* lens, int nc, int crc, double dt, double dph) {
+    double t0 = pause_end + 1172 + 64 * last_bit;
+    double emax = t0;
+    for (int k = 0; k < nc; k++) {
+        uint8_t f[16];
+        int n = lens[k];
+        memcpy(f, cards[k], n);
+        if (crc) {
+            uint16_t c = crc_a(f, n);
+            f[n++] = c;
+            f[n++] = c >> 8;
+        }
+        double e = emit_card_a(f, n, t0 + k * dt, t0 + k * dt + k * dph, k > 0);
+        if (e > emax) {
+            emax = e;
+        }
+    }
+    frame_start = t0;
+    frame_end = emax;
+    now = emax + 256;
+    note("A C", cards[0], lens[0]);
+}
+
+// build the 5-byte anticollision answer (UID + BCC) for a 4-byte UID
+static void uid5(uint8_t* out, const uint8_t* u) {
+    out[0] = u[0]; out[1] = u[1]; out[2] = u[2]; out[3] = u[3];
+    out[4] = u[0] ^ u[1] ^ u[2] ^ u[3];
+}
+
+// the reader resolves nc cards one at a time: each round the still-present cards collide, the reader
+// raises NVB to fix one card's UID (selects higher bits), selects and halts it, then re-polls. The last
+// card answers alone (no collision). Models anticollision of 2..5 cards.
+static void resolve_a(uint8_t uids[][4], int nc) {
+    for (int sel = 0; sel < nc; sel++) {
+        uint8_t req[1] = {sel == 0 ? 0x26 : 0x52};  // REQA first, WUPA after a halt
+        reader_a(req, 1, 0, 7, 1);
+        uint8_t atqa[2] = {0x44, 0x00};
+        card_a(atqa, 2, 0);
+        uint8_t ac[2] = {0x93, 0x20};
+        reader_a(ac, 2, 0, 0, 1);
+        int left = nc - sel;
+        if (left > 1) {
+            uint8_t resp[5][7];
+            int lens[5];
+            for (int k = 0; k < left; k++) {
+                uid5(resp[k], uids[sel + k]);
+                lens[k] = 5;
+            }
+            n_card_a(resp, lens, left, 0, 0, 0);  // the remaining cards collide
+            uint8_t ac2[5] = {0x93, 0x50, uids[sel][0], uids[sel][1], uids[sel][2]};  // fix higher bits -> card `sel`
+            reader_a(ac2, 5, 0, 0, 1);
+            uint8_t rest[2] = {uids[sel][3], (uint8_t)(uids[sel][0] ^ uids[sel][1] ^ uids[sel][2] ^ uids[sel][3])};
+            card_a(rest, 2, 0);
+        } else {
+            uint8_t u[5];
+            uid5(u, uids[sel]);
+            card_a(u, 5, 0);  // the last card, alone
+        }
+        uint8_t selc[7] = {0x93, 0x70, uids[sel][0], uids[sel][1], uids[sel][2], uids[sel][3],
+                           (uint8_t)(uids[sel][0] ^ uids[sel][1] ^ uids[sel][2] ^ uids[sel][3])};
+        reader_a(selc, 7, 1, 0, 1);  // full SELECT
+        uint8_t sak[1] = {0x20};
+        card_a(sak, 1, 1);
+        uint8_t halt[2] = {0x50, 0x00};  // HALT the selected card, so the next round sees one fewer
+        reader_a(halt, 2, 1, 0, 1);
+        gap();
+    }
+}
+
+// type B anticollision uses probabilistic time slots. `slots`: number of slots (1 = no slots). Two cards
+// land in the same slot -> their ATQBs collide there; the reader steps slots with Slot-MARKER.
+static void collision_b_slots(int slots) {
+    uint8_t b1[12] = {0x50, 0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0x77, 0x81, 0xC1};
+    uint8_t b2[12] = {0x50, 0xAA, 0xBB, 0xCC, 0xDD, 0, 0, 0, 0, 0x55, 0x41, 0xC1};
+    uint8_t b3[12] = {0x50, 0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0, 0x33, 0x21, 0xC1};
+    uint8_t req[3] = {0x05, 0x00, (uint8_t)(slots & 0x07)};  // REQB, PARAM low bits = slot-count code
+    reader_b(req, 3, 1);
+    if (slots <= 1) {
+        two_card_b(b1, 12, b2, 12, 0);  // no slots: both answer at once -> ATQB collision
+        gap();
+        return;
+    }
+    // with slots: card 1 answers slot 1 cleanly; cards 2 and 3 collide in slot 2; reader steps slots
+    card_b(b1, 12);
+    uint8_t marker[1] = {0x05};  // Slot-MARKER (APn), advance to the next slot
+    reader_b(marker, 1, 1);
+    two_card_b(b2, 12, b3, 12, 0);  // two cards in the same slot collide
+    reader_b(marker, 1, 1);
+    card_b(b2, 12);  // after the reader narrows the slot, one answers alone
+    gap();
+}
+
+// extended ATQB (REQB asks for it with PARAM bit 0x10): a 4th protocol-info byte carries SFGI.
+// `collide`: two extended ATQBs answer at once.
+static void collision_eatqb(int collide) {
+    uint8_t req[3] = {0x05, 0x00, 0x10};  // REQB, extended-ATQB bit set
+    reader_b(req, 3, 1);
+    uint8_t e1[13] = {0x50, 0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0x77, 0x81, 0xC1, 0x05};
+    uint8_t e2[13] = {0x50, 0xAA, 0xBB, 0xCC, 0xDD, 0, 0, 0, 0, 0x55, 0x41, 0xC1, 0x03};
+    if (collide) {
+        two_card_b(e1, 13, e2, 13, 0);
+    } else {
+        card_b(e1, 13);
+    }
+    gap();
+}
+
+// collision in the ATQA: two type A cards answer REQA at once
+static void collision_atqa(double dt, double dph) {
+    uint8_t req[1] = {0x26};
+    reader_a(req, 1, 0, 7, 1);
+    uint8_t a1[2] = {0x44, 0x00}, a2[2] = {0x04, 0x00};
+    two_card_a(a1, 2, a2, 2, 0, dt, dph);
+    gap();
+}
+// collision in the anticollision UID answer: two cards with different UIDs
+static void collision_uid(double dt, double dph) {
+    uint8_t req[1] = {0x26};
+    reader_a(req, 1, 0, 7, 1);
+    uint8_t atqa[2] = {0x44, 0x00};
+    card_a(atqa, 2, 0);
+    uint8_t sel[2] = {0x93, 0x20};
+    reader_a(sel, 2, 0, 0, 1);  // anticollision command
+    uint8_t u1[5] = {0x11, 0x22, 0x33, 0x44, 0}, u2[5] = {0x11, 0x55, 0x66, 0x77, 0};
+    u1[4] = u1[0] ^ u1[1] ^ u1[2] ^ u1[3];
+    u2[4] = u2[0] ^ u2[1] ^ u2[2] ^ u2[3];
+    two_card_a(u1, 5, u2, 5, 0, dt, dph);  // the UIDs diverge after the first byte -> a collision
+    // the reader resolves it the ISO/IEC 14443-3 way: it repeats the anticollision with a higher NVB,
+    // fixing the UID bits up to and including the collision (choosing card 1's values), so only card 1
+    // answers the remaining bits; then a full SELECT (NVB 0x70) and the SAK.
+    uint8_t ac2[5] = {0x93, 0x50, u1[0], u1[1], u1[2]};  // NVB 0x50: SEL, NVB and 3 UID bytes now valid
+    reader_a(ac2, 5, 0, 0, 1);
+    uint8_t rest[2] = {u1[3], u1[4]};  // card 1 answers with the bits above the collision
+    card_a(rest, 2, 0);
+    uint8_t selc[7] = {0x93, 0x70, u1[0], u1[1], u1[2], u1[3], u1[4]};  // NVB 0x70: the whole UID
+    reader_a(selc, 7, 1, 0, 1);
+    uint8_t sak[1] = {0x20};
+    card_a(sak, 1, 1);
+    gap();
+}
+// collision in the ATS: two cards answer RATS with different ATS
+static void collision_ats(double dt, double dph) {
+    uint8_t req[1] = {0x26};
+    reader_a(req, 1, 0, 7, 1);
+    uint8_t atqa[2] = {0x04, 0x00};
+    card_a(atqa, 2, 0);
+    uint8_t sel[2] = {0x93, 0x20};
+    reader_a(sel, 2, 0, 0, 1);
+    uint8_t uid[5] = {0x11, 0x22, 0x33, 0x44, 0};
+    uid[4] = uid[0] ^ uid[1] ^ uid[2] ^ uid[3];
+    card_a(uid, 5, 0);
+    uint8_t selc[7] = {0x93, 0x70, 0x11, 0x22, 0x33, 0x44, uid[4]};
+    reader_a(selc, 7, 1, 0, 1);
+    uint8_t sak[1] = {0x20};
+    card_a(sak, 1, 1);
+    uint8_t rats[2] = {0xE0, 0x80};
+    reader_a(rats, 2, 1, 0, 1);
+    uint8_t ats1[4] = {0x04, 0x68, 0x80, 0x02}, ats2[5] = {0x05, 0x78, 0x80, 0x02, 0x00};
+    two_card_a(ats1, 4, ats2, 5, 1, dt, dph);
+    gap();
+}
+// collision in the ATQB: two type B cards answer a poll at once
+static void collision_atqb(double dt) {
+    uint8_t req[3] = {0x05, 0x00, 0x08};
+    reader_b(req, 3, 1);
+    uint8_t b1[12] = {0x50, 0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0x77, 0x81, 0xC1};
+    uint8_t b2[12] = {0x50, 0xAA, 0xBB, 0xCC, 0xDD, 0, 0, 0, 0, 0x55, 0x41, 0xC1};
+    two_card_b(b1, 12, b2, 12, dt);
+    gap();
+}
+
+// all collision scenarios: same timing, different timing, phase shifted, type A and B, at ATQA/UID/ATS/ATQB
+static void scenario_collide(void) {
+    collision_atqa(0, 0);        // same timing, same phase
+    collision_atqa(0, 8);        // same timing, phase shifted 180 deg
+    collision_atqa(600, 0);      // different timing
+    collision_uid(0, 0);         // UID collision, same timing
+    collision_uid(0, 4);         // UID collision, phase shifted
+    collision_uid(900, 0);       // UID collision, different timing
+    collision_ats(0, 0);
+    collision_ats(0, 8);
+    collision_atqb(0);           // type B, same timing
+    collision_atqb(40);          // type B, offset (also a phase shift)
+    // the reader resolves 2, 3, 4 and 5 cards, one at a time
+    uint8_t u2[2][4] = {{0x11, 0x22, 0x33, 0x44}, {0x11, 0x55, 0x66, 0x77}};
+    resolve_a(u2, 2);
+    uint8_t u3[3][4] = {{0x21, 0x10, 0x20, 0x30}, {0x21, 0x40, 0x50, 0x60}, {0x21, 0x70, 0x80, 0x90}};
+    resolve_a(u3, 3);
+    uint8_t u4[4][4] = {{0x31, 1, 2, 3}, {0x31, 4, 5, 6}, {0x31, 7, 8, 9}, {0x31, 10, 11, 12}};
+    resolve_a(u4, 4);
+    uint8_t u5[5][4] = {{0x41, 1, 1, 1}, {0x41, 2, 2, 2}, {0x41, 3, 3, 3}, {0x41, 4, 4, 4}, {0x41, 5, 5, 5}};
+    resolve_a(u5, 5);
+    // type B collisions without and with time slots
+    collision_b_slots(1);
+    collision_b_slots(4);
+    collision_eatqb(0);          // a clean extended ATQB
+    collision_eatqb(1);          // two extended ATQBs colliding
+}
+
 int main(int c, char** v) {
     if (c != 6) {
         fprintf(stderr, "usage: %s seed ppm card_level noise plan\n", v[0]);
@@ -626,7 +1261,31 @@ int main(int c, char** v) {
     }
     expect = fopen("expect.txt", "w");
     now = 20000 + rand() % 997;
-    // plan: A21 = type A, reader 424, card 212
+    field_event(1);  // the field is on at the start, so the first off/on cycle has a reference
+    now += 100000;   // start-up guard before the first command after the field came on
+    // plan: A21 = type A, reader 424, card 212; or a named scenario
+    if (!strcmp(pl, "full")) {
+        scenario_full();
+    } else if (!strcmp(pl, "uid4")) {
+        activate_a(4, 1, 0);
+        emv_min();
+    } else if (!strcmp(pl, "uid7")) {
+        activate_a(7, 1, 0);
+        emv_min();
+    } else if (!strcmp(pl, "uid10")) {
+        activate_a(10, 1, 0);
+        emv_min();
+    } else if (!strcmp(pl, "errors")) {
+        scenario_errors();
+    } else if (!strcmp(pl, "random")) {
+        scenario_random();
+    } else if (!strcmp(pl, "collide")) {
+        scenario_collide();
+    } else if (!strcmp(pl, "felica")) {
+        felica_txn();
+    } else if (!strcmp(pl, "exceptions")) {
+        scenario_exceptions();
+    } else
     for (; *pl; pl += 3) {
         if (*pl == 'A') {
             session_a(pl[1] - '0', pl[2] - '0');
@@ -691,6 +1350,14 @@ int main(int c, char** v) {
         fprintf(o, "%03x\n", 1023 - q);
     }
     fclose(o);
+    // the firmware's field-watch channel: field on/off times from the antenna voltage, which the
+    // AC-coupled sniff path cannot see. The generator holds the ground truth and writes it here, as
+    // FieldFile expects (time:on:level), so the host can grade the field-timing conformance cases.
+    FILE* ff = fopen("sim.field", "w");
+    for (int i = 0; i < fld_n; i++) {
+        fprintf(ff, "%.0f:%d:%d\n", fld_t[i], fld_on[i], fld_on[i] ? 1000 : 0);
+    }
+    fclose(ff);
     printf("%d\n", M);
     return 0;
 }

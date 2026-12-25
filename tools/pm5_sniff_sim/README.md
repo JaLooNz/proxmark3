@@ -30,6 +30,20 @@ $PM3/tools/pm5_sniff_sim/build/testbench       # `testbench 1181` with FeliCa
 
 `signal_gen.c` tells what can be set. `sim.trace` opens in the client with `trace load`.
 
+Instead of rates the plan can name a scenario, run it with `testbench 1181`:
+
+| Plan | What |
+|---|---|
+| `full` | type A activation, an EMV transaction, type B, field resets |
+| `uid4`, `uid7`, `uid10` | type A activation with that UID length, two EMV commands |
+| `errors` | wrong CRC, wrong parity, a lost answer |
+| `random` | random sessions with some of these errors |
+| `collide` | two to five cards at once, type A and B |
+| `felica` | polling, services, read, write, system code |
+| `exceptions` | malformed, too long and out of sequence frames of the reader |
+
+`sim.field` tells when the field of the reader went on or off, as `sample:on:level`.
+
 | File | What |
 |---|---|
 | `signal_gen.c` | signal generator: reader, card, antenna, AC coupling, ADC, noise |
