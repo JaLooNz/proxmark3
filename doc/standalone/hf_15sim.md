@@ -40,12 +40,12 @@ ISO15693 tags are used in libraries, laundry systems, industrial asset tracking,
 
 ```mermaid
 stateDiagram-v2
-    [*] --> WaitForTag : Startup\nLED_B on
+    [*] --> WaitForTag : Startup<br/>LED_B on
 
     WaitForTag --> DumpTag : ISO15693 tag found
     WaitForTag --> WaitForTag : No tag / incompatible
 
-    DumpTag --> Simulate : Dump complete\n(all blocks read)
+    DumpTag --> Simulate : Dump complete<br/>(all blocks read)
     DumpTag --> WaitForTag : Dump failed
 
     Simulate --> [*] : Button hold 500ms

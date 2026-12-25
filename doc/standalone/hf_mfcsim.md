@@ -46,7 +46,7 @@ stateDiagram-v2
     LoadSlot --> Simulate : Dump loaded into emulator
     Simulate --> WriteBack : Simulation stopped
 
-    WriteBack --> LoadNext : Short press\nSave, advance slot
+    WriteBack --> LoadNext : Short press<br/>Save, advance slot
     LoadNext --> LoadSlot : Load next dump
 
     Simulate --> [*] : Hold 500ms

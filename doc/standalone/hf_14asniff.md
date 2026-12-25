@@ -47,12 +47,12 @@ Many HF access control and payment systems use ISO14443A. By placing the Proxmar
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Sniffing : Startup\nFPGA HF mode
+    [*] --> Sniffing : Startup<br/>FPGA HF mode
 
-    Sniffing --> Sniffing : Capture frames\nLEDs show activity
+    Sniffing --> Sniffing : Capture frames<br/>LEDs show activity
     Sniffing --> SaveToFlash : Button press
     
-    SaveToFlash --> [*] : Trace saved\nLED_D during unmount
+    SaveToFlash --> [*] : Trace saved<br/>LED_D during unmount
 ```
 
 ## Retrieved Data

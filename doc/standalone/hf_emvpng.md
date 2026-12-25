@@ -48,7 +48,7 @@ Demonstrates the theoretical vulnerability of contactless payment cards to repla
 stateDiagram-v2
     [*] --> READ : Startup
 
-    READ --> EMULATE : Card read\n+ button click
+    READ --> EMULATE : Card read<br/>+ button click
     EMULATE --> READ : Button click
 
     READ --> READ : Waiting for Visa card

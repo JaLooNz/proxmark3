@@ -54,8 +54,8 @@ stateDiagram-v2
     READ --> EMULATE : All blocks read
     READ --> SEARCH : Read failed
 
-    EMULATE --> SEARCH : Button hold\n(cycle back)
-    EMULATE --> [*] : Button hold\n(exit)
+    EMULATE --> SEARCH : Button hold<br/>(cycle back)
+    EMULATE --> [*] : Button hold<br/>(exit)
 
     SEARCH --> [*] : Button hold (exit)
 ```

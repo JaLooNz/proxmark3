@@ -222,7 +222,7 @@ flowchart TD
     LF -->|Yes| LFON[Turn on LF LED]
     LF -->|No| LFOFF[Turn off LF LED]
 
-    LFON --> Q{High Q required and\nfrequency is 125/134?}
+    LFON --> Q{High Q required and<br/>frequency is 125/134?}
     LFOFF --> Q
     Q -->|Yes| QH[High Q]
     Q -->|No| QL[Low Q]
