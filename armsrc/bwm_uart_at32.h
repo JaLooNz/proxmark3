@@ -54,6 +54,17 @@ void bwm_uart_clock_update(void);
 // Blocking write of one whole frame, preceded by a wake preamble after idle.
 int bwm_uart_write(const uint8_t *data, size_t len);
 
+// One whole frame in the background, by DMA. The data has to stay as it is until bwm_uart_tx_ready() says so.
+// Only after bwm_uart_tx_ready() returned true. bwm_uart_write() waits for the end of it.
+void bwm_uart_write_start(const uint8_t *data, uint16_t len);
+
+// True when a frame can go. False while one is on its way, and after idle time: then it sends the wake preamble
+// itself, ask again. Never waits.
+bool bwm_uart_tx_ready(void);
+
+// Waits until the data of bwm_uart_write_start() may change.
+void bwm_uart_tx_wait(void);
+
 // Lead the next write with the wake preamble, whatever the quiet time.
 void bwm_uart_wake_next(void);
 

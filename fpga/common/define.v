@@ -102,6 +102,7 @@
 // Definitions for the FPGA commands that are only available on PM5
 `ifdef PM5
 `define FPGA_CMD_SET_PWR_PWM_LOW_COUNT              4
+`define FPGA_CMD_PM5_SNIFF_RATE                     10  // 14a sniffer image only
 `endif
 
 // Major modes
@@ -115,6 +116,9 @@
 `define FPGA_MAJOR_MODE_HF_SNIFF                    3
 `define FPGA_MAJOR_MODE_HF_ISO18092                 4
 `define FPGA_MAJOR_MODE_HF_GET_TRACE                5
+`ifdef PM5
+`define FPGA_MAJOR_MODE_HF_ISO14443AB               6  // combined sniffer image only
+`endif
 `define FPGA_MAJOR_MODE_OFF                         7
 
 // Options for LF_READER

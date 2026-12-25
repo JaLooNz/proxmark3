@@ -32,6 +32,9 @@ PM5_CST       ?= $(PM5_DIR)/gowin.cst
 PM5_SDC       ?= $(PM5_DIR)/gowin.sdc
 PM5_FREQ      ?= 24
 PM5_DEFINES   ?= PM5 WITH_TIMODE WITH_HF_15 WITH_FELICA_PROBE
+# The 14a sniffer image (fpga_pm5_sniff14a): the ISO14443-A sniffer alone, no LF
+# side. The ARM image embeds it and `hf 14a sniff` loads it into the FPGA's SRAM.
+PM5_SNIFF14A_DEFINES ?= PM5 WITH_TIMODE PM5_SNIFF14A
 
 # The Gowin IDE generated SDC covers every clock, but nextpnr only takes a
 # subset of SDC; it is rewritten into the build directory, leaving the original
@@ -66,12 +69,24 @@ OC_ENV    =
 OC_PYTHON = python3
 endif
 
+ifeq ($(PM5_NAME),fpga_pm5_hf_abc)
+    PM5_HDL = $(PM5_HF_ABC_HDL)
+    # 84% full: the wide multiplexers have fixed places and the placer finds no end with them
+    PM5_SYNTH_OPTS = -nowidelut
+endif
 PM5_BUILD_HDL = $(addprefix ../,$(PM5_HDL))
 PM5_DEFS      = $(foreach d,$(PM5_DEFINES),-D $(d))
 
-.PHONY: all clean help check-tools smoke $(PM5_NAME) $(PM5_NAME)_release
+.PHONY: all clean help check-tools smoke $(PM5_NAME) $(PM5_NAME)_release fpga_pm5_sniff14a fpga_pm5_hf_abc
 
 all: $(PM5_NAME)
+
+# The sniffer images are the same build with their own defines, name and build
+# directory, the combined ISO14443-A/B one also has its own list of sources.
+ifeq ($(filter fpga_pm5_sniff14a fpga_pm5_hf_abc,$(PM5_NAME)),)
+fpga_pm5_sniff14a fpga_pm5_hf_abc:
+	$(Q)$(MAKE) --no-print-directory -f $(firstword $(MAKEFILE_LIST)) PM5_NAME=$@ PM5_DEFINES="$(PM5_SNIFF14A_DEFINES)" all
+endif
 
 $(PM5_NAME): $(PM5_NAME).fs $(PM5_NAME).bin $(PM5_NAME).sha512.txt
 
@@ -112,7 +127,7 @@ $(PM5_OUT)/$(PM5_NAME).json: $(PM5_HDL) $(MAKEFILE_LIST) | check-tools $(PM5_OUT
 	$(Q)printf '%s\n' \
 		"read_verilog $(PM5_DEFS) $(PM5_BUILD_HDL)" \
 		"hierarchy -top fpga_top" \
-		"synth_gowin -nolutram -json $(PM5_NAME).json" > $(PM5_OUT)/synth.ys
+		"synth_gowin -nolutram $(PM5_SYNTH_OPTS) -json $(PM5_NAME).json" > $(PM5_OUT)/synth.ys
 	$(Q)cd $(PM5_OUT) && $(OC_ENV) yosys -q -s synth.ys
 
 $(PM5_OUT)/$(PM5_NAME).sdc: $(PM5_SDC) $(COMMON_DIR)/gowin_sdc_clean.py $(MAKEFILE_LIST) | $(PM5_OUT)
@@ -171,6 +186,8 @@ smoke: | check-tools $(PM5_OUT)
 # ALWAYS have some hardcoded text after $(PREFIX) to avoid rm -rf * or rm -rf /* situations if PREFIX is incorrectly set to empty "" or just "/"
 clean:
 	$(Q)$(RMDIR) $(PREFIX)build_$(PM5_NAME)
+	$(Q)$(RMDIR) $(PREFIX)build_fpga_pm5_sniff14a
+	$(Q)$(RMDIR) $(PREFIX)build_fpga_pm5_hf_abc
 	$(info [-] Build files deleted)
 
 help:
@@ -179,6 +196,8 @@ help:
 	@echo "#   $(PM5_NAME) - Builds the PM5 bitstream into $(PM5_NAME).fs/.bin/.sha512.txt"
 	@echo "#   all  - same as $(PM5_NAME)"
 	@echo "#   $(PM5_NAME)_release - Also copies the bitstream to $(PM5_RELEASE_DIR)"
+	@echo "#   fpga_pm5_sniff14a - the 14a sniffer image hf 14a sniff loads into SRAM"
+	@echo "#   fpga_pm5_hf_abc - the combined ISO14443-A/B/FeliCa sniffer image, hf 14ab sniff and hf abc sniff"
 	@echo "#   clean - Keeps the bitstream but cleans intermediate build files"
 	@echo "#"
 	@echo "# Device: $(PM5_PART) (family $(PM5_FAMILY))"

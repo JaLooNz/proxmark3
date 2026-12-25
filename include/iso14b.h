@@ -66,6 +66,7 @@ typedef enum ISO14B_COMMAND {
 
 // hf 14b sim flags, the byte after the PUPI
 #define ISO14B_SIM_FLAG_APDU 0x01 // I-blocks go to the client
+#define ISO14B_SIM_FLAG_APDU_GAP 0x02 // the client puts a 4-byte gap (carrier periods) before the last answer
 
 typedef enum ISO14B_TYPE {
     ISO14B_NONE = 0,

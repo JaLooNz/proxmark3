@@ -304,6 +304,16 @@ else
     endif
 endif
 
+# PM5 14a sniffer FPGA image embedded in the ARM image (armsrc/Makefile): PM5_SNIFF_IMAGE= (empty) leaves it out. Its
+# define goes in PLATFORM_DEFS, so switching it cleans the firmware build.
+ifeq ($(PLATFORM),PM5)
+    PM5_SNIFF_IMAGE ?= ../fpga/fpga_pm5_sniff14a.bin
+    PM5_HF_ABC_IMAGE ?= ../fpga/fpga_pm5_hf_abc.bin
+    ifneq ($(strip $(PM5_SNIFF_IMAGE)),)
+        PLATFORM_DEFS += -DPM5_SNIFF_EMBED
+    endif
+endif
+
 # common LF support
 ifneq ($(SKIP_LF),1)
     PLATFORM_DEFS += -DWITH_LF
@@ -431,6 +441,8 @@ export PLATFORM_DEFS_INFO
 export PLATFORM_DEFS_INFO_STANDALONE
 export PLATFORM_CHANGED
 export FPGA_BITSTREAMS
+export PM5_SNIFF_IMAGE
+export PM5_HF_ABC_IMAGE
 
 $(info ===================================================================)
 $(info Version info:      $(shell tools/mkversion.sh --short 2>/dev/null || ../tools/mkversion.sh --short 2>/dev/null))

@@ -81,7 +81,7 @@ endif
 SRC_LF = lfops.c lfsampling.c pcf7931.c lfdemod.c lfnedap.c lfadc.c nedap.c
 SRC_HF = hfops.c
 SRC_ISO15693 = iso15693.c iso15693tools.c
-SRC_ISO14443a = iso14443a.c secc.c mifareutil.c mifarecmd.c epa.c mifaresim.c topazsim.c
+SRC_ISO14443a = iso14443a.c em_gap.c secc.c mifareutil.c mifarecmd.c epa.c mifaresim.c topazsim.c
 
 ifneq (,$(findstring WITH_DESFIRE_SIM,$(APP_CFLAGS)))
     SRC_ISO14443a += desfiresim.c
@@ -180,6 +180,21 @@ else
     SRC_PM5_USB_HOST_CDC =
 endif
 
+# PM5 14a sniffer: decoders, and its FPGA image, embedded and loaded into FPGA SRAM by `hf 14a sniff` (pm5_sniffimg.c).
+# Build without the image with PM5_SNIFF_IMAGE= (empty): the sniffer then stays at 106 kbit/s.
+ifeq ($(PLATFORM),PM5)
+    SRC_PM5_SNIFF = pm5_sniff_hbr.c pm5_edges.c
+else
+    SRC_PM5_SNIFF =
+    PM5_SNIFF_IMAGE =
+endif
+ifneq ($(strip $(PM5_SNIFF_IMAGE)),)
+    SRC_PM5_SNIFF += pm5_sniffimg.c iso14443ab.c iso14443ab_miller.c felica_sniff.c sniff_field.c sniff_live.c
+    PM5_SNIFF_O = $(OBJDIR)/pm5_sniff_bit.o $(OBJDIR)/pm5_hf_abc_bit.o
+else
+    PM5_SNIFF_O =
+endif
+
 # PM5 antenna-RGB power/battery indicator
 ifneq (,$(findstring WITH_PM5_PWR_LED,$(APP_CFLAGS)))
     SRC_RGB_INDICATOR = rgb_indicator.c
@@ -252,6 +267,7 @@ THUMBSRC = start.c \
     $(SRC_BUZZER) \
     $(SRC_PM5_POWER) \
     $(SRC_PM5_USB_HOST_CDC) \
+    $(SRC_PM5_SNIFF) \
     $(SRC_RGB_INDICATOR) \
     $(SRC_HITAG) \
     $(SRC_EM4x50) \
@@ -358,6 +374,24 @@ else
 	$(FPGA_COMPRESSOR) $(filter %.bit,$^) $@
 endif
 
+$(OBJDIR)/pm5_sniff.bin: $(PM5_SNIFF_IMAGE)
+	$(info [-] GEN $@)
+	$(Q)$(CP) $< $@
+
+# symbols _binary_obj_pm5_sniff_bin_start / _end, in flash
+$(OBJDIR)/pm5_sniff_bit.o: $(OBJDIR)/pm5_sniff.bin
+	$(info [-] GEN $@)
+	$(Q)$(CROSS_OBJCOPY) -O elf32-littlearm -I binary -B arm --rename-section .data=.rodata.pm5_sniff,alloc,load,readonly,data,contents $< $@
+
+# the combined ISO14443-A/B/FeliCa sniffer, `hf 14ab sniff` and `hf abc sniff`
+$(OBJDIR)/pm5_hf_abc.bin: $(PM5_HF_ABC_IMAGE)
+	$(info [-] GEN $@)
+	$(Q)$(CP) $< $@
+
+$(OBJDIR)/pm5_hf_abc_bit.o: $(OBJDIR)/pm5_hf_abc.bin
+	$(info [-] GEN $@)
+	$(Q)$(CROSS_OBJCOPY) -O elf32-littlearm -I binary -B arm --rename-section .data=.rodata.pm5_hf_abc,alloc,load,readonly,data,contents $< $@
+
 $(FPGA_COMPRESSOR):
 	$(error [!] MISSING $@ => To build it, go the root of the repo and do "make $(notdir $@)")
 	$(error [!] MISSING $@)
@@ -370,7 +404,7 @@ endif
 
 # Log strings are linked twice: the first pass lays out .logtext, which numbers them,
 # the second adds .logblob, the same strings compressed (common/logtext.h)
-$(OBJDIR)/fullimage.stage0.elf: $(VERSIONOBJ) $(FPGA_ALL_O_DEP) $(THUMBOBJ) $(ARMOBJ) $(ASMOBJ) $(ARMLIB_OBJ)
+$(OBJDIR)/fullimage.stage0.elf: $(VERSIONOBJ) $(FPGA_ALL_O_DEP) $(PM5_SNIFF_O) $(THUMBOBJ) $(ARMOBJ) $(ASMOBJ) $(ARMLIB_OBJ)
 	$(info [=] LD $@)
 # Using -T instead of -Wl,-T is needed to prevent the linker from using the default ldscript when using picolibc instead of newlib
 	$(Q)$(CROSS_LD) $(CROSS_LDFLAGS) -T $(LD_SCRIPT) -o $@ $^ $(LIBS)
@@ -391,7 +425,7 @@ $(OBJDIR)/fullimage.logblob.o: $(OBJDIR)/fullimage.logblob.bin
 	$(info [-] GEN $@)
 	$(Q)$(CROSS_OBJCOPY) -O elf32-littlearm -I binary -B arm --rename-section .data=.logblob $^ $@
 
-$(OBJDIR)/fullimage.stage1.elf: $(VERSIONOBJ) $(FPGA_ALL_O_DEP) $(THUMBOBJ) $(ARMOBJ) $(ASMOBJ) $(ARMLIB_OBJ) $(OBJDIR)/fullimage.logblob.o
+$(OBJDIR)/fullimage.stage1.elf: $(VERSIONOBJ) $(FPGA_ALL_O_DEP) $(PM5_SNIFF_O) $(THUMBOBJ) $(ARMOBJ) $(ASMOBJ) $(ARMLIB_OBJ) $(OBJDIR)/fullimage.logblob.o
 	$(info [=] LD $@)
 	$(Q)$(CROSS_LD) $(CROSS_LDFLAGS) -T $(LD_SCRIPT) -Wl,-Map,$(patsubst %.elf,%.map,$@) -o $@ $^ $(LIBS)
 # the blob only holds for the .logtext layout it was made from
