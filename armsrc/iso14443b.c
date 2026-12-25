@@ -817,7 +817,7 @@ static bool GetIso14443bCommandFromReader(uint8_t *received, uint16_t *len, bool
 // host-driven replay can reach it. See em_gap.c.
 static uint32_t g_sim14b_answer_gap_fc = 0;
 
-__attribute__((used)) void EmSetAnswerGapB(uint32_t gap_fc) {
+void EmSetAnswerGapB(uint32_t gap_fc) {
     g_sim14b_answer_gap_fc = gap_fc;
 }
 
@@ -903,7 +903,7 @@ static bool sim14b_block_is_ours(const uint8_t *cmd, uint8_t cid) {
 // asking the reader for more time with S(WTX) while it waits. <buf> receives
 // reader frames, <ref> follows their end. Any other client packet, or a reader
 // frame other than the S(WTX) answer or an R-block, ends the simulation
-static int sim14b_client_answer(uint8_t *ans, uint16_t *ans_len, uint8_t *buf, bool with_cid, uint8_t cid, uint32_t *ref) {
+static int sim14b_client_answer(uint8_t *ans, uint16_t *ans_len, uint8_t *buf, bool with_cid, uint8_t cid, uint32_t *ref, bool gap_mode) {
 
     const tosend_t *ts = get_tosend();
     PacketCommandNG rx;
@@ -933,12 +933,24 @@ static int sim14b_client_answer(uint8_t *ans, uint16_t *ans_len, uint8_t *buf, b
                 return PM3_EOPABORTED;
             }
 
-            if (*ans_len + rx.length > SIM14B_ANSWER_MAX) {
+            const uint8_t *data = rx.data.asBytes;
+            uint16_t length = rx.length;
+
+            // a replay puts the recorded gap (carrier periods, little endian) before
+            // the last answer so the next send reproduces the real card's timing
+            if (rx.cmd == CMD_HF_ISO14443B_SIM_APDU && gap_mode && length >= 4) {
+                uint32_t gap = data[0] | (data[1] << 8) | (data[2] << 16) | ((uint32_t)data[3] << 24);
+                EmSetAnswerGapB(gap);
+                data += 4;
+                length -= 4;
+            }
+
+            if (*ans_len + length > SIM14B_ANSWER_MAX) {
                 return PM3_EOVFLOW;
             }
 
-            memcpy(ans + *ans_len, rx.data.asBytes, rx.length);
-            *ans_len += rx.length;
+            memcpy(ans + *ans_len, data, length);
+            *ans_len += length;
 
             // CMD_HF_ISO14443B_SIM_APDU carries the last part
             if (rx.cmd == CMD_HF_ISO14443B_SIM_APDU) {
@@ -1266,7 +1278,7 @@ void SimulateIso14443bTag(const uint8_t *pupi, uint8_t flags) {
                 // receivedCmd holds reader frames from here
                 ans_len = 0;
                 ans_off = 0;
-                res = sim14b_client_answer(ans, &ans_len, receivedCmd, with_cid, cid, &cmd_end);
+                res = sim14b_client_answer(ans, &ans_len, receivedCmd, with_cid, cid, &cmd_end, (flags & ISO14B_SIM_FLAG_APDU_GAP) == ISO14B_SIM_FLAG_APDU_GAP);
                 if (res != PM3_SUCCESS) {
                     if (res == PM3_EFAILED && g_dbglevel >= DBG_ERROR) DbpString("14b sim: reader did not answer S(WTX)");
                     if (res == PM3_EOVFLOW && g_dbglevel >= DBG_ERROR) Dbprintf("14b sim: APDU answer exceeds %u bytes", SIM14B_ANSWER_MAX);
