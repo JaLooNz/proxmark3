@@ -53,5 +53,20 @@ Instead of rates the plan can name a scenario, run it with `testbench 1181`:
 | `test_live.py`, `live_host.c`, `live_air.c` | tests of `hf abc sniff --live`, sender and client, needs the client |
 | `test_check.py` | tests of `trace check`, with what it has to find in `test_check*.txt` |
 
+These scripts go further. All but the last two need the core of the viewer, with its decoder and its conformance
+tests, compiled into `build/viewer.jar`:
+
+```
+CLASSPATH=kotlinx-coroutines-core-jvm.jar ./build_viewer.sh <checkout of the viewer>
+```
+
+| Script | What |
+|---|---|
+| `run_all_via_siggen.sh` | which conformance cases the simulated signal can show |
+| `stress_siggen.sh` | random signals, does every stage come through |
+| `decoder_crosscheck.sh` | do viewer and firmware decode the same frames |
+| `analog_tests.sh` | how far off, weak or noisy a signal still decodes |
+| `make_trace.sh` | writes a trace to open in the viewer |
+
 The model is a simple one: one resonant circuit, load modulation in amplitude only, no phase, no coupling back
 to the reader. It shows what breaks a decoder and whether a change helps, it is no proof for a real antenna.
