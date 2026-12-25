@@ -583,7 +583,7 @@ add_custom_command(
 )
 
 # ---------------- 5. Build fulliamge elf but stage1, not '.data' section compressed ----------------
-set(ALL_SRCS ${THUMBSRC} ${ARMSRC} ${ASMSRC} ${VERSIONSRC} ${PM5_SNIFF_O})
+set(ALL_SRCS ${THUMBSRC} ${ARMSRC} ${ASMSRC} ${VERSIONSRC})
 
 # Log strings are linked twice: stage0 lays out .logtext, which numbers them,
 # stage1 adds .logblob, the same strings compressed (common/logtext.h)
@@ -596,7 +596,7 @@ target_link_libraries(fullimage_objs PRIVATE ${LIBS}) # include paths of pm5_at3
 target_compile_options(fullimage_objs PRIVATE -flto=auto)
 set_property(SOURCE ${ARMSRC} ${VERSIONSRC} string.c APPEND PROPERTY COMPILE_OPTIONS -fno-lto)
 
-add_executable(fullimage.stage0.elf $<TARGET_OBJECTS:fullimage_objs>)
+add_executable(fullimage.stage0.elf $<TARGET_OBJECTS:fullimage_objs> ${PM5_SNIFF_O})
 set_target_properties(fullimage.stage0.elf PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${OBJDIR}"
         OUTPUT_NAME "fullimage.stage0"
@@ -626,7 +626,7 @@ add_custom_command(
 )
 set_source_files_properties(${LOGBLOB_O} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 
-add_executable(fullimage.stage1.elf $<TARGET_OBJECTS:fullimage_objs> ${LOGBLOB_O})
+add_executable(fullimage.stage1.elf $<TARGET_OBJECTS:fullimage_objs> ${PM5_SNIFF_O} ${LOGBLOB_O})
 set_target_properties(fullimage.stage1.elf PROPERTIES # The 'fullimage.stage1.elf' output to ${OBJDIR}
         RUNTIME_OUTPUT_DIRECTORY "${OBJDIR}"
         OUTPUT_NAME "fullimage.stage1"
