@@ -431,6 +431,9 @@ set (TARGET_SOURCES
         ${PM3_ROOT}/client/src/cmdfpga.c
         ${PM3_ROOT}/client/src/cmdhf.c
         ${PM3_ROOT}/client/src/cmdhf14a.c
+        ${PM3_ROOT}/client/src/cmdhf14ab.c
+        ${PM3_ROOT}/client/src/cmdhfabc.c
+        ${PM3_ROOT}/client/src/snifflive.c
         ${PM3_ROOT}/client/src/cmdhf14b.c
         ${PM3_ROOT}/client/src/cmdhf15.c
         ${PM3_ROOT}/client/src/cmdhfaliro.c
@@ -529,6 +532,9 @@ set (TARGET_SOURCES
         ${PM3_ROOT}/client/src/cmdscript.c
         ${PM3_ROOT}/client/src/cmdsmartcard.c
         ${PM3_ROOT}/client/src/cmdtrace.c
+        ${PM3_ROOT}/client/src/felicacheck.c
+        ${PM3_ROOT}/client/src/tracecheck.c
+        ${PM3_ROOT}/client/src/traceexport.c
         ${PM3_ROOT}/client/src/cmdusart.c
         ${PM3_ROOT}/client/src/cmdwiegand.c
         ${PM3_ROOT}/client/src/cmdws.c

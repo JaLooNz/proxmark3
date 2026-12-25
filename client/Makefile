@@ -775,6 +775,9 @@ SRCS =  mifare/aiddesfire.c \
         cmdhf.c \
         cmdhf14a.c \
         pla.c \
+        cmdhf14ab.c \
+        cmdhfabc.c \
+        snifflive.c \
         cmdhf14b.c \
         cmdhf15.c \
         cmdhfaliro.c \
@@ -874,6 +877,9 @@ SRCS =  mifare/aiddesfire.c \
         cmdscript.c \
         cmdsmartcard.c \
         cmdtrace.c \
+        felicacheck.c \
+        tracecheck.c \
+        traceexport.c \
         cmdusart.c \
         cmdwiegand.c \
         cmdws.c \

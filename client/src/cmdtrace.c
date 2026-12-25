@@ -16,6 +16,8 @@
 // Trace commands
 //-----------------------------------------------------------------------------
 #include "cmdtrace.h"
+#include "tracecheck.h"
+#include "traceexport.h"
 
 #include <ctype.h>
 
@@ -657,6 +659,25 @@ static bool is_14a_timeslot_frame(const tracelog_hdr_t *hdr, uint8_t *frame, uin
     return (iso14443B_CRC_check(frame, data_len) == TRACE_CRC_OK);
 }
 
+// A trace of the combined sniffer, `hf 14ab sniff` or, with FeliCa, `hf abc sniff`. The device writes no type into the trace, but
+// logs one type at a time, starting with a polling command: follow the reader frames
+static uint8_t gs_14ab_protocol = ISO_14443A;
+
+static uint8_t trace_14ab_protocol(const tracelog_hdr_t *hdr, uint8_t *frame, uint16_t data_len) {
+    if (hdr->isResponse == false) {
+        if (data_len == 1 && hdr->duration < ISO14A_SHORT_FRAME_DURATION && (frame[0] == ISO14443A_CMD_REQA || frame[0] == ISO14443A_CMD_WUPA)) {
+            gs_14ab_protocol = ISO_14443A;
+        } else if (data_len > 2 && (frame[0] == ISO14443B_REQB || frame[0] == ECP_HEADER)) {
+            if (check_crc(CRC_14443_B, frame, data_len)) {
+                gs_14ab_protocol = ISO_14443B;
+            } else if (frame[0] == ECP_HEADER && check_crc(CRC_14443_A, frame, data_len)) {
+                gs_14ab_protocol = ISO_14443A;
+            }
+        }
+    }
+    return gs_14ab_protocol;
+}
+
 static uint32_t printTraceLine(uint32_t tracepos, uint32_t traceLen, uint8_t *trace, uint8_t protocol, bool showWaitCycles, bool markCRCBytes, uint32_t *prev_eot, bool use_us,
                                const uint64_t *mfDicKeys, uint32_t mfDicKeysCount) {
     // sanity check
@@ -683,6 +704,12 @@ static uint32_t printTraceLine(uint32_t tracepos, uint32_t traceLen, uint8_t *tr
                       traceLen
                      );
         return traceLen;
+    }
+
+    if (protocol == PROTO_14443AB) {
+        protocol = trace_14ab_protocol(hdr, hdr->frame, data_len);
+    } else if (protocol == PROTO_ABC) {
+        protocol = trace_is_felica(hdr->frame, data_len) ? FELICA : trace_14ab_protocol(hdr, hdr->frame, data_len);
     }
 
     // adjust for different time scales
@@ -1632,6 +1659,135 @@ static int CmdTraceLoad(const char *Cmd) {
     return PM3_SUCCESS;
 }
 
+// -t of `trace export` and `trace check`
+static int trace_14443_type(const char *type, uint8_t *protocol) {
+    if (type[0] == 0 || strcmp(type, "14ab") == 0) {
+        *protocol = PROTO_14443AB;
+    } else if (strcmp(type, "abc") == 0) {
+        *protocol = PROTO_ABC;
+    } else if (strcmp(type, "14a") == 0) {
+        *protocol = ISO_14443A;
+    } else if (strcmp(type, "14b") == 0) {
+        *protocol = ISO_14443B;
+    } else {
+        PrintAndLogEx(FAILED, "Unknown protocol \"%s\"", type);
+        return PM3_EINVARG;
+    }
+    return PM3_SUCCESS;
+}
+
+// the trace of the device, or the one loaded
+static int trace_get(bool use_buffer) {
+    if ((use_buffer == false) && IfPm3Present()) {
+        int res = download_trace();
+        if (res != PM3_SUCCESS) {
+            return res;
+        }
+    }
+    if (gs_traceLen == 0 || gs_trace == NULL) {
+        PrintAndLogEx(WARNING, "trace is empty");
+        PrintAndLogEx(HINT, "Hint: Try `" _YELLOW_("trace load") "` to load a trace from file");
+        return PM3_ENODATA;
+    }
+    return PM3_SUCCESS;
+}
+
+static int CmdTraceExport(const char *Cmd) {
+
+    CLIParserContext *ctx;
+    CLIParserInit(&ctx, "trace export",
+                  "Export an ISO14443 / FeliCa trace to the file formats of contactless test tools\n"
+                  "  <fn>.csv               frame list\n"
+                  "  stat_<fn>.csv          APDU count and time spent per transaction\n"
+                  "  <fn>_FrameLayer.xml    frames with their times and delays\n"
+                  "  <fn>_HigherLayer.xml   APDUs, chained blocks put together\n"
+                  "All four are written unless some are picked",
+                  "trace export -t 14ab -f mytrace           -> download from device, write all four\n"
+                  "trace export -1 -t 14a -f mytrace --csv   -> use trace buffer, frame list only"
+                 );
+    void *argtable[] = {
+        arg_param_begin,
+        arg_lit0("1", "buffer", "use data from trace buffer"),
+        arg_str1("f", "file", "<fn>", "file name without extension"),
+        arg_str0("t", "type", "<14a|14b|14ab|abc>", "protocol of the trace (def 14ab)"),
+        arg_lit0(NULL, "csv", "frame list"),
+        arg_lit0(NULL, "stat", "statistics"),
+        arg_lit0(NULL, "frame", "FrameLayer"),
+        arg_lit0(NULL, "higher", "HigherLayer"),
+        arg_param_end
+    };
+    CLIExecWithReturn(ctx, Cmd, argtable, false);
+
+    bool use_buffer = arg_get_lit(ctx, 1);
+    int fnlen = 0;
+    char filename[FILE_PATH_SIZE] = {0};
+    CLIParamStrToBuf(arg_get_str(ctx, 2), (uint8_t *)filename, FILE_PATH_SIZE, &fnlen);
+    int tlen = 0;
+    char type[10] = {0};
+    CLIParamStrToBuf(arg_get_str(ctx, 3), (uint8_t *)type, sizeof(type), &tlen);
+    str_lower(type);
+    uint8_t what = 0;
+    what |= arg_get_lit(ctx, 4) ? TRACE_EXPORT_CSV : 0;
+    what |= arg_get_lit(ctx, 5) ? TRACE_EXPORT_STAT : 0;
+    what |= arg_get_lit(ctx, 6) ? TRACE_EXPORT_FRAME : 0;
+    what |= arg_get_lit(ctx, 7) ? TRACE_EXPORT_HIGHER : 0;
+    CLIParserFree(ctx);
+
+    uint8_t protocol = 0;
+    int res = trace_14443_type(type, &protocol);
+    if (res == PM3_SUCCESS) {
+        res = trace_get(use_buffer);
+    }
+    if (res != PM3_SUCCESS) {
+        return res;
+    }
+    return trace_export(gs_trace, gs_traceLen, protocol, filename, what ? what : TRACE_EXPORT_ALL);
+}
+
+static int CmdTraceCheck(const char *Cmd) {
+
+    CLIParserContext *ctx;
+    CLIParserInit(&ctx, "trace check",
+                  "Check an ISO14443 trace against ISO/IEC 14443-3/-4 and EMV Contactless Level 1 v4.0\n"
+                  "FeliCa frames of `hf abc sniff` against JIS X 6319-4.\n"
+                  "Frame timing, activation parameters and blocks. What a sniffer can not see, the field,\n"
+                  "the modulation, is not judged, and this is no conformance test",
+                  "trace check -t 14ab              -> download from device\n"
+                  "trace check -1 -t 14a -v         -> use trace buffer, list all findings\n"
+                  "trace check -1 -f findings.csv   -> findings to a file as well"
+                 );
+    void *argtable[] = {
+        arg_param_begin,
+        arg_lit0("1", "buffer", "use data from trace buffer"),
+        arg_str0("t", "type", "<14a|14b|14ab|abc>", "protocol of the trace (def 14ab)"),
+        arg_str0("f", "file", "<fn>", "write the findings to this CSV file"),
+        arg_lit0("v", "verbose", "list all findings"),
+        arg_param_end
+    };
+    CLIExecWithReturn(ctx, Cmd, argtable, true);
+
+    bool use_buffer = arg_get_lit(ctx, 1);
+    int tlen = 0;
+    char type[10] = {0};
+    CLIParamStrToBuf(arg_get_str(ctx, 2), (uint8_t *)type, sizeof(type), &tlen);
+    str_lower(type);
+    int fnlen = 0;
+    char filename[FILE_PATH_SIZE] = {0};
+    CLIParamStrToBuf(arg_get_str(ctx, 3), (uint8_t *)filename, FILE_PATH_SIZE, &fnlen);
+    bool verbose = arg_get_lit(ctx, 4);
+    CLIParserFree(ctx);
+
+    uint8_t protocol = 0;
+    int res = trace_14443_type(type, &protocol);
+    if (res == PM3_SUCCESS) {
+        res = trace_get(use_buffer);
+    }
+    if (res != PM3_SUCCESS) {
+        return res;
+    }
+    return trace_check(gs_trace, gs_traceLen, protocol, fnlen ? filename : NULL, verbose);
+}
+
 static int CmdTraceSave(const char *Cmd) {
 
     CLIParserContext *ctx;
@@ -1696,6 +1852,56 @@ static int CmdTraceSave(const char *Cmd) {
     return res;
 }
 
+static void print_columns(const char *col5) {
+    PrintAndLogEx(NORMAL, "      Start |        End | Src | Data (! denotes parity error)                                           | %s | Annotation", col5);
+    PrintAndLogEx(NORMAL, "------------+------------+-----+-------------------------------------------------------------------------+-----+--------------------");
+}
+
+bool AppendTraceBuffer(const uint8_t *records, uint32_t len) {
+    // the size of the memory follows from the length, in steps
+    const uint32_t step = 1 << 20;
+    const uint32_t have = (gs_traceLen + step - 1) / step;
+    const uint32_t need = (gs_traceLen + len + step - 1) / step;
+    if (need != have || gs_trace == NULL) {
+        uint8_t *p = realloc(gs_trace, (size_t)MAX(need, 1) * step);
+        if (p == NULL) {
+            return false;
+        }
+        gs_trace = p;
+    }
+    memcpy(gs_trace + gs_traceLen, records, len);
+    gs_traceLen += len;
+    return true;
+}
+
+void PrintTraceStart(uint8_t protocol, bool use_us) {
+    gs_14ab_protocol = ISO_14443A;
+    gs_topaz_14a_exchange = false;
+    annotateFelica_init();
+    PrintAndLogEx(INFO, _YELLOW_("ISO14443A / ISO14443B%s") " - all times are in %s", (protocol == PROTO_ABC) ? " / FeliCa" : "", use_us ? "microseconds" : "carrier periods (1/13.56MHz)");
+    PrintAndLogEx(NORMAL, "");
+    print_columns("CRC");
+}
+
+const tracelog_hdr_t *GetTraceRecord(uint32_t tracepos, uint32_t *next) {
+    const tracelog_hdr_t *hdr = get_record(tracepos, gs_traceLen, gs_trace);
+    if (hdr) {
+        *next = tracepos + TRACELOG_HDR_LEN + hdr->data_len + TRACELOG_PARITY_LEN(hdr);
+    }
+    return hdr;
+}
+
+void PrintTraceRecord(uint32_t tracepos, uint8_t protocol, bool use_us) {
+    printTraceLine(tracepos, gs_traceLen, gs_trace, protocol, false, true, NULL, use_us, NULL, 0);
+}
+
+void SkipTraceRecord(uint32_t tracepos) {
+    tracelog_hdr_t *hdr = (tracelog_hdr_t *)(gs_trace + tracepos);
+    if (trace_is_felica(hdr->frame, hdr->data_len) == false) {
+        trace_14ab_protocol(hdr, hdr->frame, hdr->data_len);
+    }
+}
+
 int CmdTraceListAlias(const char *Cmd, const char *alias, const char *protocol) {
     CLIParserContext *ctx;
     char desc[500] = {0};
@@ -1750,6 +1956,8 @@ int CmdTraceList(const char *Cmd) {
                   "\n"
                   "trace list -t 14a      -> interpret as " _YELLOW_("ISO14443-A") "\n"
                   "trace list -t 14b      -> interpret as " _YELLOW_("ISO14443-B") "\n"
+                  "trace list -t 14ab     -> interpret as " _YELLOW_("ISO14443-A and B") ", from `hf 14ab sniff`\n"
+                  "trace list -t abc      -> interpret as " _YELLOW_("ISO14443-A, B and FeliCa") ", from `hf abc sniff`\n"
                   "trace list -t 15       -> interpret as " _YELLOW_("ISO15693") "\n"
                   "trace list -t 7816     -> interpret as " _YELLOW_("ISO7816-4") "\n"
                   "trace list -t calypso  -> interpret as " _YELLOW_("Calypso") "\n"
@@ -1827,6 +2035,8 @@ int CmdTraceList(const char *Cmd) {
     // validate type of output
     if (strcmp(type, "14a") == 0)      protocol = ISO_14443A;
     else if (strcmp(type, "14b") == 0)      protocol = ISO_14443B;
+    else if (strcmp(type, "14ab") == 0)     protocol = PROTO_14443AB;
+    else if (strcmp(type, "abc") == 0)      protocol = PROTO_ABC;
     else if (strcmp(type, "15") == 0)       protocol = ISO_15693;
     else if (strcmp(type, "7816") == 0)     protocol = ISO_7816_4;
     else if (strcmp(type, "calypso") == 0)  protocol = PROTO_CALYPSO;
@@ -1904,6 +2114,11 @@ int CmdTraceList(const char *Cmd) {
                 PrintAndLogEx(INFO, _YELLOW_("ISO14443A") " - all times are in microseconds");
             else
                 PrintAndLogEx(INFO, _YELLOW_("ISO14443A") " - all times are in carrier periods (1/13.56MHz)");
+        }
+
+        if (protocol == PROTO_14443AB || protocol == PROTO_ABC) {
+            gs_14ab_protocol = ISO_14443A;
+            PrintAndLogEx(INFO, _YELLOW_("ISO14443A / ISO14443B%s") " - all times are in %s", (protocol == PROTO_ABC) ? " / FeliCa" : "", (use_us) ? "microseconds" : "carrier periods (1/13.56MHz)");
         }
 
         if (protocol == THINFILM) {
@@ -2033,8 +2248,7 @@ int CmdTraceList(const char *Cmd) {
             col5 = "Bit";
         }
 
-        PrintAndLogEx(NORMAL, "      Start |        End | Src | Data (! denotes parity error)                                           | %s | Annotation", col5);
-        PrintAndLogEx(NORMAL, "------------+------------+-----+-------------------------------------------------------------------------+-----+--------------------");
+        print_columns(col5);
 
         // clean authentication data used with the mifare classic decrypt fct,
         // and the anticollision state of the ISO14443-A checks
@@ -2050,7 +2264,7 @@ int CmdTraceList(const char *Cmd) {
             annotateHitag2_init();
         }
 
-        if (protocol == FELICA) {
+        if (protocol == FELICA || protocol == PROTO_ABC) {
             annotateFelica_init();
         }
 
@@ -2084,6 +2298,8 @@ int CmdTraceList(const char *Cmd) {
 static command_t CommandTable[] = {
     {"help",    CmdHelp,          AlwaysAvailable, "This help"},
     {"clear",   CmdTraceClear,    AlwaysAvailable, "Clear the client side trace buffer"},
+    {"check",   CmdTraceCheck,    AlwaysAvailable, "Check ISO14443 trace against ISO/IEC 14443 and EMV Level 1"},
+    {"export",  CmdTraceExport,   AlwaysAvailable, "Export ISO14443 trace to CSV and XML of test tools"},
     {"extract", CmdTraceExtract,  AlwaysAvailable, "Extract authentication challenges found in trace"},
     {"list",    CmdTraceList,     AlwaysAvailable, "List protocol data in trace buffer"},
     {"load",    CmdTraceLoad,     AlwaysAvailable, "Load trace from file"},

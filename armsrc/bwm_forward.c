@@ -181,8 +181,72 @@ void bwm_fwd_on_link_state(uint8_t ble, uint8_t wifi) {
     s_link_wifi = wifi;
 }
 
+static uint8_t s_frame[BWM_TX_BUFSZ];   // single-threaded bare-metal: static OK
+static uint16_t s_frame_len = 0;        // bwm_fwd_begin(): so far, and with the CRC
+static uint16_t s_frame_end = 0;
+static uint16_t s_frame_crc = 0;
+
+static bool fc_full(uint32_t need) {
+    return (s_fc_count >= BWM_FC_MAX_FRAMES) || (s_fc_bytes + need > BWM_FC_BYTES);
+}
+
+static void fc_forget_stale(void) {
+    if (s_fc_count && (GetTickCountDelta(s_fc_last_tx) > BWM_FC_IDLE_RESET_MS)) {
+        s_fc_stats.forgotten += s_fc_count;
+        fc_reset();
+    }
+}
+
+static bool reply_tagged(void) {
+    return (s_reply_ep != BWM_EP_ANY) && (s_tag_state == TAG_ON);
+}
+
+bool bwm_fwd_begin(uint16_t len) {
+    if (len > BWM_TX_MAX_PAYLOAD || bwm_uart_tx_ready() == false) {
+        return false;
+    }
+    bwm_pump();     // the acks
+    fc_forget_stale();
+    if (fc_full((uint32_t)len + BWM_TX_OVERHEAD + 1)) {
+        return false;
+    }
+    const bool tagged = reply_tagged();
+    const uint16_t cmd = tagged ? BWM_CMD_SEND_FORWARD_DATA_TO : BWM_CMD_SEND_FORWARD_DATA;
+    const uint16_t payload = len + tagged;
+    s_frame[0] = BWM_HDR_HOST_CMD_1;
+    s_frame[1] = BWM_HDR_HOST_CMD_2;
+    s_frame[2] = cmd & 0xFF;
+    s_frame[3] = cmd >> 8;
+    s_frame[4] = payload & 0xFF;
+    s_frame[5] = payload >> 8;
+    s_frame[6] = s_reply_ep;
+    s_frame_len = 6 + tagged;
+    s_frame_end = 6 + payload + 2;
+    s_frame_crc = bwm_crc16(s_frame, s_frame_len, BWM_CRC16_INIT);
+    return true;
+}
+
+void bwm_fwd_add(const uint8_t *data, uint16_t len) {
+    if (s_frame_len + len + 2 > s_frame_end) {
+        return;
+    }
+    memcpy(s_frame + s_frame_len, data, len);
+    s_frame_crc = bwm_crc16(data, len, s_frame_crc);
+    s_frame_len += len;
+    if (s_frame_len + 2 < s_frame_end) {
+        return;
+    }
+    s_frame[s_frame_len++] = s_frame_crc & 0xFF;
+    s_frame[s_frame_len++] = s_frame_crc >> 8;
+    bwm_uart_write_start(s_frame, s_frame_len);
+    fc_push(s_frame_len);
+    s_fc_last_tx = GetTickCount();
+    s_frame_end = 0;
+}
+
 int bwm_fwd_writebuffer_sync(const uint8_t *data, size_t len) {
-    static uint8_t frame[BWM_TX_BUFSZ];   // single-threaded bare-metal: static OK
+    bwm_uart_tx_wait();     // the buffer is the same
+    s_frame_end = 0;
 
     if (len > BWM_TX_MAX_PAYLOAD) {
         len = BWM_TX_MAX_PAYLOAD;         // defensive; should never trigger
@@ -195,17 +259,14 @@ int bwm_fwd_writebuffer_sync(const uint8_t *data, size_t len) {
     {
         uint32_t t0 = GetTickCount();
         uint32_t need = (uint32_t)len + BWM_TX_OVERHEAD + 1;
-        if (s_fc_count && (GetTickCountDelta(s_fc_last_tx) > BWM_FC_IDLE_RESET_MS)) {
-            s_fc_stats.forgotten += s_fc_count;
-            fc_reset();
-        }
-        while ((s_fc_count >= BWM_FC_MAX_FRAMES) || (s_fc_bytes + need > BWM_FC_BYTES)) {
+        fc_forget_stale();
+        while (fc_full(need)) {
             bwm_pump();
             if (GetTickCountDelta(t0) > BWM_FC_ACK_TIMEOUT_MS) {
                 s_fc_stats.timeouts++;
                 // Never hard-hang: make room for this frame only, so a stalled ESP
                 // gets one frame per timeout on top of its ring, not a second window.
-                while (s_fc_count && ((s_fc_count >= BWM_FC_MAX_FRAMES) || (s_fc_bytes + need > BWM_FC_BYTES))) {
+                while (s_fc_count && fc_full(need)) {
                     fc_pop();
                     s_fc_stats.forgotten++;
                 }
@@ -215,17 +276,17 @@ int bwm_fwd_writebuffer_sync(const uint8_t *data, size_t len) {
     }
 
     size_t n;
-    if ((s_reply_ep != BWM_EP_ANY) && (s_tag_state == TAG_ON)) {
+    if (reply_tagged()) {
         n = bwm_frame_build_ep(BWM_CMD_SEND_FORWARD_DATA_TO, s_reply_ep, data, (uint16_t)len,
-                               frame, sizeof(frame));
+                               s_frame, sizeof(s_frame));
     } else {
         n = bwm_frame_build(BWM_CMD_SEND_FORWARD_DATA, data, (uint16_t)len,
-                            frame, sizeof(frame));
+                            s_frame, sizeof(s_frame));
     }
     if (n == 0) {
         return PM3_EOVFLOW;
     }
-    int wr = bwm_uart_write(frame, n);
+    int wr = bwm_uart_write(s_frame, n);
     fc_push((uint16_t)n);   // one more forward frame awaiting its ack
     s_fc_last_tx = GetTickCount();
     return wr;

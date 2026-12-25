@@ -105,6 +105,8 @@
 #ifdef WITH_ICSD
 #include "pm5_usb_host_cdc.h" // PM5 USB host CDC (ICSD) driver
 #endif
+#include "iso14443ab.h"    // PM5 combined ISO14443-A/B sniffer
+#include "pm5_sniffimg.h"  // PM5 14a sniffer FPGA image in SRAM
 
 
 #ifdef WITH_BWM_FORWARD
@@ -2597,6 +2599,18 @@ static void PacketReceived(PacketCommandNG *packet) {
             reply_ng(CMD_HF_ISO14443B_SNIFF, PM3_SUCCESS, NULL, 0);
             break;
         }
+        case CMD_HF_ISO14443AB_SNIFF: {
+#if defined(PM5) && defined(PM5_SNIFF_EMBED)
+            const uint8_t flags = packet->length ? packet->data.asBytes[0] : 0;
+            const int res = SniffIso14443ab(flags & SNIFF_14443AB_FELICA, flags & SNIFF_14443AB_LIVE);
+            reply_ng(CMD_HF_ISO14443AB_SNIFF, res, NULL, 0);
+            // the image from the FPGA's flash back once the client has the reply
+            Pm5SniffImgRestore();
+#else
+            reply_ng(CMD_HF_ISO14443AB_SNIFF, PM3_ENOTIMPL, NULL, 0);
+#endif
+            break;
+        }
         case CMD_HF_ISO14443B_SIMULATE: {
             // PUPI, then an optional flags byte
             uint8_t flags = (packet->length > 4) ? packet->data.asBytes[4] : 0;
@@ -2714,8 +2728,17 @@ static void PacketReceived(PacketCommandNG *packet) {
                 break;
             }
             hf14a_thresholds_t *payload = (hf14a_thresholds_t *) packet->data.asBytes;
+            uint16_t thr = (payload->threshold & 0x3f) | ((payload->threshold_high & 0x3f) << 6);
+#ifdef PM5_SNIFF_EMBED
+            // applies to the image loaded now and is sent again after each image switch
+            Pm5SniffImgSetThresholds(thr);
+            Pm5SniffImgKeep(true);
+#endif
             FpgaDownloadAndGo(FPGA_BITSTREAM_HF);
-            FpgaSendCommand(FPGA_CMD_SET_EDGE_DETECT_THRESHOLD, (payload->threshold & 0x3f) | ((payload->threshold_high & 0x3f) << 6));
+#ifdef PM5_SNIFF_EMBED
+            Pm5SniffImgKeep(false);
+#endif
+            FpgaSendCommand(FPGA_CMD_SET_EDGE_DETECT_THRESHOLD, thr);
 #ifdef WITH_LEGICRF
             LegicRfSetThreshold((uint32_t)payload->legic_threshold);
 #endif
@@ -2727,6 +2750,10 @@ static void PacketReceived(PacketCommandNG *packet) {
                 break;
             }
             reply_ng(CMD_HF_ISO14443A_SNIFF, SniffIso14443a(packet->data.asBytes[0]), NULL, 0);
+#ifdef PM5_SNIFF_EMBED
+            // the image from the FPGA's flash back once the client has the reply
+            Pm5SniffImgRestore();
+#endif
             break;
         }
         case CMD_HF_HIDCONFIG_SNIFF: {
@@ -4607,6 +4634,11 @@ static void PacketReceived(PacketCommandNG *packet) {
                 } else {
                     const fpga_config_start_t *payload = (const fpga_config_start_t *) packet->data.asBytes;
                     res = FpgaStartConfig(payload->sram_mode, payload->file_length);
+#ifdef PM5_SNIFF_EMBED
+                    if (res == PM3_SUCCESS) {
+                        Pm5SniffImgUserConfig(payload->sram_mode);
+                    }
+#endif
                 }
             } else if (packet->cmd == CMD_FPGA_BITSTREAM_CONFIG_WRITE) {
                 res = FpgaConfigWrite(packet->data.asBytes, packet->length);

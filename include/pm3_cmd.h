@@ -132,6 +132,44 @@ typedef struct {
     PacketResponseNGPostamble foopost; // Probably not at that offset!
 } PACKED PacketResponseNGRaw;
 
+// How good the signal is during a sniff
+typedef struct {
+    uint32_t waits;     // times so far that a card could answer
+    uint32_t pinned;    // and the signal was at the limit of the ADC
+    uint8_t level[2];   // type A and B cards, ADC steps, mean since the last packet, 0 no answer
+} PACKED sniff_signal_t;
+
+// Frames of a sniff while it runs. Whole records of the trace follow, tracelog_hdr_t, and maybe a byte
+// that is not in len
+typedef struct {
+    uint32_t seq;       // counts from 0
+    uint32_t lost;      // frames so far that did not fit in the memory, the host was too slow
+    sniff_signal_t signal;
+    uint16_t len;       // of the records after this
+} PACKED sniff_live_t;
+
+// Changes of the reader's field. They follow the records, a client that does not know them skips them:
+// sniff_field_t and the changes, in the order of their time
+typedef struct {
+    uint32_t time;      // as in the trace, carrier periods
+    uint16_t level;     // SNIFF_FIELD_ON, and the voltage of the antenna in 10 mV: to compare them, it is no field strength
+} PACKED sniff_field_change_t;
+
+typedef struct {
+    uint8_t magic;      // SNIFF_FIELD_MAGIC
+    uint8_t count;
+} PACKED sniff_field_t;
+
+#define SNIFF_FIELD_MAGIC       0x46
+#define SNIFF_FIELD_ON          0x8000
+
+// ADC steps, a card with less is too weak, answers get lost
+#define SNIFF_LEVEL_WEAK        5
+
+// flags of CMD_HF_ISO14443AB_SNIFF
+#define SNIFF_14443AB_FELICA    0x01
+#define SNIFF_14443AB_LIVE      0x02
+
 // A struct used to send sample-configs over USB
 typedef struct {
     int8_t decimation;
@@ -1849,6 +1887,9 @@ typedef struct {
 #define CMD_HF_ISO14443A_SIM_AID 0x1420
 #define CMD_HF_HIDCONFIG_SIM     0x1421
 #define CMD_HF_HIDCONFIG_SNIFF   0x1422
+#define CMD_HF_ISO14443AB_SNIFF  0x1424
+// frames of a running sniff, sniff_live_t
+#define CMD_HF_ISO14443AB_LIVE   0x1425
 
 #define CMD_HF_ISO14443A_READER 0x0385
 #define CMD_HF_ISO14443A_EMV_SIMULATE 0x0386

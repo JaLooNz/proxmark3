@@ -28,6 +28,7 @@
 
 #include "uart/uart.h"
 #include "uart/ringbuffer.h"
+#include "snifflive.h"
 #include "ui.h"
 #include "crc16.h"
 #include "util.h" // g_pendingPrompt
@@ -394,6 +395,10 @@ static void PacketResponseReceived(PacketResponseNG *packet) {
                               , packet->oldarg[2]
                              );
             }
+            break;
+        }
+        case CMD_HF_ISO14443AB_LIVE: {
+            sniff_live_packet(packet);
             break;
         }
         // iceman:  hw status - down the path on device, runs printusbspeed which starts sending a lot of
