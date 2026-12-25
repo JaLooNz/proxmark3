@@ -2165,6 +2165,8 @@ typedef struct {
 #define FLAG_MF_ALLOW_OOB_AUTH 0x1000
 // hf 14a sim: I-blocks go to the client
 #define FLAG_SIM_APDU 0x2000
+// hf 14a/14b sim: the host includes a 4-byte gap (carrier periods) before the last APDU-answer packet, to reproduce a real card's timing
+#define FLAG_SIM_APDU_GAP 0x4000
 
 #define MODE_SIM_CSN 0
 #define MODE_EXIT_AFTER_MAC 1

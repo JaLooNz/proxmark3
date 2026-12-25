@@ -25,6 +25,7 @@
 #include "cmd.h"
 #include "usb_read_ng.h"
 #include "appmain.h"
+#include "em_gap.h"
 #include "BigBuf.h"
 #include "fpga_loader.h"
 #include "ticks_apis.h"
@@ -2535,7 +2536,7 @@ static uint8_t st25ta_sim_block(st25ta_sim_t *st, const uint8_t *cmd, uint8_t bl
 #define ISO14A_SIM_ANSWER_MAX 2048
 
 // a packet of the client's answer, added to <ans>. <answered> is set with the last one
-static int iso14a_sim_client_part(uint8_t *ans, uint16_t *ans_len, bool *answered) {
+static int iso14a_sim_client_part(uint8_t *ans, uint16_t *ans_len, bool *answered, bool gap_mode) {
 
     PacketCommandNG rx;
     int res = receive_ng(&rx);
@@ -2551,12 +2552,24 @@ static int iso14a_sim_client_part(uint8_t *ans, uint16_t *ans_len, bool *answere
         return PM3_EOPABORTED;
     }
 
-    if (*ans_len + rx.length > ISO14A_SIM_ANSWER_MAX) {
+    const uint8_t *data = rx.data.asBytes;
+    uint16_t length = rx.length;
+
+    // a replay puts the recorded gap (carrier periods, little endian) before the
+    // last answer so the next relay reproduces the real card's timing
+    if (last && gap_mode && length >= 4) {
+        uint32_t gap = data[0] | (data[1] << 8) | (data[2] << 16) | ((uint32_t)data[3] << 24);
+        EmSetAnswerGap(gap);
+        data += 4;
+        length -= 4;
+    }
+
+    if (*ans_len + length > ISO14A_SIM_ANSWER_MAX) {
         return PM3_EOVFLOW;
     }
 
-    memcpy(ans + *ans_len, rx.data.asBytes, rx.length);
-    *ans_len += rx.length;
+    memcpy(ans + *ans_len, data, length);
+    *ans_len += length;
     *answered = last;
     return PM3_SUCCESS;
 }
@@ -2565,7 +2578,7 @@ static int iso14a_sim_client_part(uint8_t *ans, uint16_t *ans_len, bool *answere
 // the reader for more time with S(WTX) while it waits. <buf> and <par> receive reader
 // frames. Any other client packet, or a reader frame other than the S(WTX) answer or an
 // R-block, ends the simulation
-static int iso14a_sim_client_answer(uint8_t *ans, uint16_t *ans_len, uint8_t *buf, uint8_t *par, bool with_cid, uint8_t cid) {
+static int iso14a_sim_client_answer(uint8_t *ans, uint16_t *ans_len, uint8_t *buf, uint8_t *par, bool with_cid, uint8_t cid, bool gap_mode) {
 
     uint8_t wtx[5] = { (uint8_t)(0xF2 | (with_cid ? 0x08 : 0x00)), cid, 0x00, 0x00, 0x00 };
     uint8_t n = with_cid ? 2 : 1;
@@ -2589,7 +2602,7 @@ static int iso14a_sim_client_answer(uint8_t *ans, uint16_t *ans_len, uint8_t *bu
                 continue;
             }
 
-            int res = iso14a_sim_client_part(ans, ans_len, &answered);
+            int res = iso14a_sim_client_part(ans, ans_len, &answered, gap_mode);
 
             if (res != PM3_SUCCESS || answered) {
                 return res;
@@ -2617,7 +2630,7 @@ static int iso14a_sim_client_answer(uint8_t *ans, uint16_t *ans_len, uint8_t *bu
 
             // the client's answer, held until the reader answers the S(WTX)
             if (res == 1 && answered == false && data_available()) {
-                res = iso14a_sim_client_part(ans, ans_len, &answered);
+                res = iso14a_sim_client_part(ans, ans_len, &answered, gap_mode);
 
                 if (res != PM3_SUCCESS) {
                     return res;
@@ -3481,7 +3494,7 @@ void SimulateIso14443aTagEx(uint8_t tagType, uint16_t flags, uint8_t *useruid, u
             uint16_t ans_len = 0;
 
             // receivedCmd holds reader frames from here
-            retval = iso14a_sim_client_answer(ans, &ans_len, receivedCmd, receivedCmdPar, with_cid, cid);
+            retval = iso14a_sim_client_answer(ans, &ans_len, receivedCmd, receivedCmdPar, with_cid, cid, (flags & FLAG_SIM_APDU_GAP) == FLAG_SIM_APDU_GAP);
             if (retval != PM3_SUCCESS) {
                 if (retval == PM3_EFAILED && g_dbglevel >= DBG_ERROR) DbpString("14a sim: reader did not answer S(WTX)");
 
@@ -4051,8 +4064,24 @@ static int EmSendCmd14443aRawFdt(const uint8_t *resp, uint16_t respLen, uint16_t
     return PM3_SUCCESS;
 }
 
+// The gap to put before the next emulated answer, in carrier periods, 0 for the
+// frame delay of the standard. A replay sets it before each answer; it is used
+// once and then cleared, so an answer that is not part of a replay is unchanged.
+static uint32_t g_em_answer_gap_fc = 0;
+
+// set by the type A APDU-replay relay before an answer. See em_gap.c.
+void EmSetAnswerGap(uint32_t gap_fc) {
+    g_em_answer_gap_fc = gap_fc;
+}
+
 int EmSendCmd14443aRaw(const uint8_t *resp, uint16_t respLen) {
-    return EmSendCmd14443aRawFdt(resp, respLen, ISO14A_FDT_N);
+    // a replay may have asked for the recorded gap of a real card; use it once
+    uint16_t fdt_n = ISO14A_FDT_N;
+    if (g_em_answer_gap_fc != 0) {
+        fdt_n = em_gap_to_fdt_n(g_em_answer_gap_fc);
+        g_em_answer_gap_fc = 0;
+    }
+    return EmSendCmd14443aRawFdt(resp, respLen, fdt_n);
 }
 
 int EmSend4bit(uint8_t resp) {
@@ -4096,7 +4125,13 @@ static int EmSendCmdParFdt(uint8_t *resp, uint16_t respLen, uint8_t *par, bool c
     return res;
 }
 int EmSendCmdParEx(uint8_t *resp, uint16_t respLen, uint8_t *par, bool collision) {
-    return EmSendCmdParFdt(resp, respLen, par, collision, ISO14A_FDT_N);
+    // a replay may have asked for the recorded gap of a real card; use it once
+    uint16_t fdt_n = ISO14A_FDT_N;
+    if (g_em_answer_gap_fc != 0) {
+        fdt_n = em_gap_to_fdt_n(g_em_answer_gap_fc);
+        g_em_answer_gap_fc = 0;
+    }
+    return EmSendCmdParFdt(resp, respLen, par, collision, fdt_n);
 }
 int EmSendCmd(uint8_t *resp, uint16_t respLen) {
     return EmSendCmdEx(resp, respLen, false);
