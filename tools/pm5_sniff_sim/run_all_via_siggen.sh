@@ -26,8 +26,8 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT; cd "$work"
 J="java -cp ${VIEWER:-$here/build/viewer.jar} IdsKt"
 agg=agg.txt; : > "$agg"; : > np.txt; runs=0; skipped=0
 # scenario plans drive activation/EMV/blocks/errors; rate strings drive the bit-rate families
-for plan in full uid4 uid7 uid10 errors random collide felica exceptions A00 A11 A22 B00 B11 C10 C20 C21 A00B00C10; do
-  for seed in 1 2 3; do for cond in "0 90 0" "100 70 10" "300 50 5"; do
+for plan in full uid4 uid7 uid10 errors random collide felica exceptions pcd_exceptions A00 A11 A22 B00 B11 C10 C20 C21 A00B00C10; do
+  for seed in 1 2 3; do for cond in "0 90 0" "100 70 10" "300 50 5" "0 20 1"; do
     "$here/build/signal_gen" $seed $cond $plan >/dev/null 2>&1 || { skipped=$((skipped+1)); continue; }
     "$here/build/testbench" 1181 >/dev/null 2>/dev/null || { skipped=$((skipped+1)); continue; }
     $J sim.trace 2>/dev/null >> "$agg"; runs=$((runs+1))

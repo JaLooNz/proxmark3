@@ -40,6 +40,7 @@
 //          type B (0.05), FeliCa (0.2)
 //   EM     noise of the card before its answer (EMD): 1 two bits, 2 two bytes, 3 random pieces, 4 one
 //          long piece. EG its distance to the answer (1280)
+//   PCDX   1: the reader of the plan pcd_exceptions goes on after the wrong answers of the card
 //   NORATE 1: the card does not answer when higher rates are asked for, both stay at 106 kbit/s
 //
 // The random numbers are those of the C library: the same seed gives the same signal with glibc.
@@ -741,7 +742,7 @@ static const uint8_t PPSE_R[] = {0x6F, 0x04, 0x84, 0x02, 0x50, 0x50, 0x90, 0x00}
 static const uint8_t AID_C[] = {0x00, 0xA4, 0x04, 0x00, 0x07, 0xA0, 0x00, 0x00, 0x00, 0x03, 0x10, 0x10, 0x00};
 static const uint8_t AID_R[] = {0x6F, 0x06, 0x84, 0x04, 0xA0, 0x00, 0x00, 0x03, 0x90, 0x00};
 static const uint8_t GPO_C[] = {0x80, 0xA8, 0x00, 0x00, 0x02, 0x83, 0x00, 0x00};
-static const uint8_t GPO_R[] = {0x77, 0x05, 0x82, 0x02, 0x39, 0x00, 0x90, 0x00};
+static const uint8_t GPO_R[] = {0x77, 0x04, 0x82, 0x02, 0x39, 0x00, 0x90, 0x00};
 static const uint8_t GAC_C[] = {0x80, 0xAE, 0x80, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00};
 static const uint8_t GAC_R[] = {0x77, 0x04, 0x9F, 0x27, 0x01, 0x40, 0x90, 0x00};
 // READ RECORD, as an AFL names them: SFI 1 record 1, SFI 2 records 1 and 2. P2 = (SFI << 3) | 4.
@@ -938,6 +939,156 @@ static void blocks_b(void) {
     reader_b(BYTES(0xC2), 1);  // S(DESELECT)
     card_b(BYTES(0xC2));
     gap();
+}
+
+// The card of `pcd_exceptions` answers what no card may, the reader takes each the way ISO/IEC 14443 leaves open: it
+// asks again, selects anew, or ends the session. PCDX=1: a reader that goes on instead, as if the answer were good.
+static int reader_fails = 0;
+
+static void poll_a(void) {
+    reader_a(BYTES(0x52), 0, 7, 1);
+    card_a(BYTES(0x04, 0x00), 0);
+}
+
+static void halt_a(void) {
+    reader_a(BYTES(0x50, 0x00), 1, 0, 1);
+    now += 20000;
+}
+
+// up to the block protocol, with a reader that takes 32 bytes (FSDI 2): a frame over that still fits the sniffer
+static void activate_small(void) {
+    poll_a();
+    cascade_level(0x93, (const uint8_t[]){0x04, 0x11, 0x22, 0x33, 0x04}, 0x20);
+    reader_a(BYTES(0xE0, 0x20), 1, 0, 1);
+    card_a(BYTES(0x04, 0x68, 0x41, 0x02), 1);
+    now += 12000;
+    gap();
+    bn = 0;
+}
+
+static const uint8_t READ_C[] = {0x00, 0xB0, 0x00, 0x00, 0x00};
+static void read_command(void) {
+    scratch[0] = 0x02 | (bn & 1);
+    memcpy(scratch + 1, READ_C, sizeof(READ_C));
+    reader_a(scratch, 1 + sizeof(READ_C), 1, 0, 1);
+}
+
+static void good_answer(void) {
+    card_a(BYTES(0x02 | (bn & 1), 0x90, 0x00), 1);
+    bn++;
+    gap();
+}
+
+// a wrong block for a command. The reader says R(NAK) and gets the right one, or it goes on
+static void wrong_block(const uint8_t* d, int n, int crc) {
+    read_command();
+    card_a(d, n, crc);
+    if (reader_fails) {
+        bn++;
+    } else {
+        reader_a(BYTES(0xB2 | (bn & 1)), 1, 0, 1);
+        good_answer();
+    }
+}
+
+static void scenario_pcd_exceptions(void) {
+    // anticollision: a wrong check byte, then a UID of 9 bytes
+    for (int i = 0; i < 2; i++) {
+        uint8_t uid[9] = {0x04, 0x11, 0x22, 0x33, 0x05, 0x66, 0x77, 0x88, 0x99};
+        poll_a();
+        reader_a(BYTES(0x93, 0x20), 0, 0, 1);
+        card_a(uid, i ? 9 : 5, 0);
+        if (reader_fails) {
+            reader_a(BYTES(0x93, 0x70, 0x04, 0x11, 0x22, 0x33, 0x05), 1, 0, 1);
+        }
+        now += 20000;
+    }
+    // a SAK of 5 bytes
+    poll_a();
+    reader_a(BYTES(0x93, 0x20), 0, 0, 1);
+    card_a(BYTES(0x04, 0x11, 0x22, 0x33, 0x04), 0);
+    reader_a(BYTES(0x93, 0x70, 0x04, 0x11, 0x22, 0x33, 0x04), 1, 0, 1);
+    card_a(BYTES(0x20, 0x00, 0x00, 0x00, 0x00), 1);
+    if (reader_fails) {
+        reader_a(BYTES(0xE0, 0x20), 1, 0, 1);
+    }
+    now += 20000;
+    // a UID that has no end: the third level asks for a fourth
+    poll_a();
+    cascade_level(0x93, (const uint8_t[]){0x88, 0x04, 0x11, 0x22, 0xBF}, 0x04);
+    cascade_level(0x95, (const uint8_t[]){0x88, 0x33, 0x44, 0x55, 0xAA}, 0x04);
+    cascade_level(0x97, (const uint8_t[]){0x66, 0x77, 0x88, 0x99, 0x00}, 0x04);
+    if (reader_fails) {
+        reader_a(BYTES(0x99, 0x20), 0, 0, 1);
+        now += 20000;
+    } else {
+        halt_a();
+    }
+    // an ATS that says 255 bytes and has 4
+    poll_a();
+    cascade_level(0x93, (const uint8_t[]){0x04, 0x11, 0x22, 0x33, 0x04}, 0x20);
+    reader_a(BYTES(0xE0, 0x20), 1, 0, 1);
+    card_a(BYTES(0xFF, 0x68, 0x41, 0x02), 1);
+    now += 12000;
+    gap();
+    bn = 0;
+    if (reader_fails) {
+        read_command();
+        good_answer();
+    }
+    deselect();
+    // blocks
+    activate_small();
+    uint8_t big[60];
+    big[0] = 0x02;
+    for (int i = 1; i < 60; i++) {
+        big[i] = i;
+    }
+    wrong_block(big, sizeof(big), 1);                                     // 62 bytes with the CRC, for a reader with 32
+    wrong_block(BYTES(0x40, 0x90, 0x00), 1);                              // reserved PCB
+    wrong_block(BYTES(0xB2 | (bn & 1)), 1);                               // R(NAK), that only a reader may send
+    wrong_block(BYTES(0x02 | (bn & 1), 0x11, 0x22, 0x90, 0x00, 0, 0), 0);  // no CRC
+    wrong_block(BYTES(0x02 | (~bn & 1), 0x90, 0x00), 1);                  // the other block number
+    // S(WTX) of 0 and 63
+    for (int m = 0; m < 64; m += 63) {
+        read_command();
+        card_a(BYTES(0xF2, m), 1);
+        if (reader_fails) {
+            reader_a(BYTES(0xF2, m), 1, 0, 1);
+        } else {
+            reader_a(BYTES(0xB2 | (bn & 1)), 1, 0, 1);
+        }
+        good_answer();
+    }
+    // a chain with more than the 258 bytes that a short APDU can get
+    read_command();
+    for (int k = 0; k < 10; k++) {
+        uint8_t part[29];
+        memset(part, 0x55, sizeof(part));
+        part[0] = (k < 9 ? 0x12 : 0x02) | (bn & 1);
+        card_a(part, sizeof(part), 1);
+        bn++;
+        if (k < 9) {
+            reader_a(BYTES(0xA2 | (bn & 1)), 1, 0, 1);
+        }
+    }
+    gap();
+    if (reader_fails) {
+        read_command();
+        good_answer();
+    }
+    deselect();
+    // type B: an ATQB of 20 bytes
+    uint8_t atqb[20] = {0x50, 0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0x00, 0x81, 0x41};
+    reader_b(BYTES(0x05, 0, 8), 1);
+    card_b(atqb, sizeof(atqb));
+    gap();
+    if (reader_fails) {
+        reader_b(BYTES(0x1D, 0x11, 0x22, 0x33, 0x44, 0, 8, 1, 0), 1);
+        card_b(BYTES(0x00));
+        gap();
+    }
+    blocks_b();
 }
 
 static void scenario_full(void) {
@@ -1331,6 +1482,9 @@ int main(int c, char** v) {
         felica_txn();
     } else if (!strcmp(pl, "exceptions")) {
         scenario_exceptions();
+    } else if (!strcmp(pl, "pcd_exceptions")) {
+        reader_fails = env("PCDX", 0);
+        scenario_pcd_exceptions();
     } else
     for (; *pl; pl += 3) {
         if (*pl == 'A') {
