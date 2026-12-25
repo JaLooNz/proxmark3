@@ -54,11 +54,11 @@ The LED pattern creates a visual binary counter showing brute force progress at 
 
 ```mermaid
 stateDiagram-v2
-    [*] --> WaitStart : Startup\nLED_D on
+    [*] --> WaitStart : Startup<br/>LED_D on
 
-    WaitStart --> BruteLoop : Button hold 200ms\nLED_C on (ready)
+    WaitStart --> BruteLoop : Button hold 200ms<br/>LED_C on (ready)
 
-    BruteLoop --> BruteLoop : Simulate CN++\nLEDs show binary progress
+    BruteLoop --> BruteLoop : Simulate CN++<br/>LEDs show binary progress
     BruteLoop --> Complete : CN > CARDNUM_END
 
     BruteLoop --> [*] : Button hold ≥ 1s

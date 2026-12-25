@@ -53,7 +53,7 @@ stateDiagram-v2
         SimUID --> SimUID : Responding to readers
     }
 
-    READ --> EMULATE : Long hold\n(UID captured)
+    READ --> EMULATE : Long hold<br/>(UID captured)
     EMULATE --> READ : Long hold
 
     READ --> [*] : Button press / USB

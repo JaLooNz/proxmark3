@@ -45,11 +45,11 @@ HID ProxII is one of the most widely deployed access control card formats. If yo
 stateDiagram-v2
     [*] --> READ : Startup
 
-    READ --> BRUTE : Button hold\n(card captured)
-    READ --> READ : Button hold\n(no card)
+    READ --> BRUTE : Button hold<br/>(card captured)
+    READ --> READ : Button hold<br/>(no card)
     
-    BRUTE --> BRUTE : Decrement card number\nand simulate
-    BRUTE --> READ : Button hold\n(exit brute)
+    BRUTE --> BRUTE : Decrement card number<br/>and simulate
+    BRUTE --> READ : Button hold<br/>(exit brute)
     
     READ --> [*] : USB data received
     BRUTE --> [*] : USB data received

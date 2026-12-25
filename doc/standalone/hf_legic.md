@@ -41,10 +41,10 @@ Legic Prime is a proprietary HF contactless technology used in European access c
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Search : Startup\nLED_C
+    [*] --> Search : Startup<br/>LED_C
 
-    Search --> Read : Legic Prime found\nLED_A+B+C
-    Read --> Simulate : Tag dumped\nLED_A+D
+    Search --> Read : Legic Prime found<br/>LED_A+B+C
+    Read --> Simulate : Tag dumped<br/>LED_A+D
 
     Simulate --> Search : Loop back
     Read --> Search : Read failed

@@ -57,7 +57,7 @@ stateDiagram-v2
     BruteFC_N --> BruteFC255 : Simulate FC=N, advance
     BruteFC255 --> Complete : All FCs tested
 
-    BruteFC_N --> LogFC : Button click\n(door opened!)
+    BruteFC_N --> LogFC : Button click<br/>(door opened!)
     LogFC --> BruteFC_N : Continue brute
 
     BruteFC_N --> [*] : Button hold ≥ 1s

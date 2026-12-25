@@ -46,8 +46,8 @@ Relay attacks demonstrate a fundamental weakness in proximity-based authenticati
 stateDiagram-v2
     [*] --> Init : Startup
 
-    Init --> ReaderMode : BT connected\n(reader side)
-    Init --> EmulatorMode : BT connected\n(emulator side)
+    Init --> ReaderMode : BT connected<br/>(reader side)
+    Init --> EmulatorMode : BT connected<br/>(emulator side)
 
     state ReaderMode {
         WaitBT_Cmd --> SendToCard : Receive APDU via BT

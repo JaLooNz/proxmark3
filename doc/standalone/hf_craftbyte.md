@@ -42,8 +42,8 @@ The mode detects the card type from ATQA/SAK and configures emulation accordingl
 stateDiagram-v2
     [*] --> READ : Startup
 
-    READ --> EMULATE : UID captured\n(button hold)
-    EMULATE --> READ : Button hold\n(scan new card)
+    READ --> EMULATE : UID captured<br/>(button hold)
+    EMULATE --> READ : Button hold<br/>(scan new card)
     
     READ --> READ : Scanning...
     EMULATE --> EMULATE : Emulating...

@@ -53,17 +53,17 @@ LED D lit during emulation indicates a partial dump (some sectors couldn't be re
 
 ```mermaid
 stateDiagram-v2
-    [*] --> READ : Startup\nLED_C+D
+    [*] --> READ : Startup<br/>LED_C+D
 
-    READ --> ATTACK : MFC card found\nLED_C+D blink
+    READ --> ATTACK : MFC card found<br/>LED_C+D blink
     READ --> READ : No card found
 
-    ATTACK --> LOAD : Keys recovered\nLED_B
-    ATTACK --> READ : No keys found\n(retry with new card)
+    ATTACK --> LOAD : Keys recovered<br/>LED_B
+    ATTACK --> READ : No keys found<br/>(retry with new card)
 
-    LOAD --> EMULATE : ecfill complete\nLED_A+B+C
+    LOAD --> EMULATE : ecfill complete<br/>LED_A+B+C
     
-    EMULATE --> [*] : Button hold\nLED_A+B+C+D
+    EMULATE --> [*] : Button hold<br/>LED_A+B+C+D
 
     note right of EMULATE
         LED_D lit = partial dump

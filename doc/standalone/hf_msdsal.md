@@ -44,7 +44,7 @@ Visa MSD mode transmits Track 2 data in a format similar to magnetic stripe card
 stateDiagram-v2
     [*] --> READ : Startup
 
-    READ --> EMULATE : Track2 captured\n+ button click
+    READ --> EMULATE : Track2 captured<br/>+ button click
     EMULATE --> READ : Button click
 
     READ --> READ : Waiting for Visa MSD card

@@ -44,7 +44,7 @@ stateDiagram-v2
     [*] --> SEARCH : Startup
 
     SEARCH --> READ : MFC card found
-    READ --> LOAD : Keys found,\nsectors dumped
+    READ --> LOAD : Keys found,<br/>sectors dumped
     LOAD --> EMULATE : Data loaded
 
     EMULATE --> SEARCH : Cycle back

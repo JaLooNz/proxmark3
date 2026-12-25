@@ -64,14 +64,14 @@ stateDiagram-v2
         [*] --> Mode1
         Mode1 --> Mode2 : Click
         Mode2 --> Mode3 : Click
-        Mode3 --> Mode1 : Click\n(wraps)
+        Mode3 --> Mode1 : Click<br/>(wraps)
     }
 
     Selector --> RunSubMode : Long hold
 
     state RunSubMode {
         [*] --> SubModeActive
-        SubModeActive --> SubModeActive : Sub-mode running\n(own LEDs/button)
+        SubModeActive --> SubModeActive : Sub-mode running<br/>(own LEDs/button)
     }
 
     RunSubMode --> Selector : Sub-mode exits

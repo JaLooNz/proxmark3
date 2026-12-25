@@ -54,7 +54,7 @@ stateDiagram-v2
     [*] --> READ : Startup (no flash data)
     [*] --> EMULATE : Startup (flash has saved ID)
 
-    READ --> EMULATE : Single click\n(ID captured)
+    READ --> EMULATE : Single click<br/>(ID captured)
     EMULATE --> READ : Hold (toggle)
     
     EMULATE --> WRITE : Single click

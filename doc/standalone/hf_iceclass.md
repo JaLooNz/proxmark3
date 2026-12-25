@@ -55,10 +55,10 @@ Vary by selected mode. Generally:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> WaitCard : Startup\n(Reader Attack mode)
+    [*] --> WaitCard : Startup<br/>(Reader Attack mode)
 
     WaitCard --> Authenticate : iCLASS card detected
-    Authenticate --> CaptureMAC : Auth exchange\ncaptured
+    Authenticate --> CaptureMAC : Auth exchange<br/>captured
     CaptureMAC --> SaveFlash : MAC pair logged
 
     SaveFlash --> WaitCard : Continue collecting
