@@ -25,6 +25,7 @@
 #include "cmd.h"
 #include "usb_read_ng.h"
 #include "appmain.h"
+#include "em_gap.h"
 #include "BigBuf.h"
 #include "fpga_loader.h"
 #include "ticks_apis.h"
@@ -3666,6 +3667,17 @@ static int EmSendCmd14443aRawFdt(const uint8_t *resp, uint16_t respLen, uint16_t
     return PM3_SUCCESS;
 }
 
+// The gap to put before the next emulated answer, in carrier periods, 0 for the
+// frame delay of the standard. A replay sets it before each answer; it is used
+// once and then cleared, so an answer that is not part of a replay is unchanged.
+static uint32_t g_em_answer_gap_fc = 0;
+
+// kept in the image (there is no caller in the firmware yet) so a host-driven
+// replay can set the gap of each answer. See EmSendCmdParEx and em_gap.c.
+__attribute__((used)) void EmSetAnswerGap(uint32_t gap_fc) {
+    g_em_answer_gap_fc = gap_fc;
+}
+
 int EmSendCmd14443aRaw(const uint8_t *resp, uint16_t respLen) {
     return EmSendCmd14443aRawFdt(resp, respLen, ISO14A_FDT_N);
 }
@@ -3711,7 +3723,13 @@ static int EmSendCmdParFdt(uint8_t *resp, uint16_t respLen, uint8_t *par, bool c
     return res;
 }
 int EmSendCmdParEx(uint8_t *resp, uint16_t respLen, uint8_t *par, bool collision) {
-    return EmSendCmdParFdt(resp, respLen, par, collision, ISO14A_FDT_N);
+    // a replay may have asked for the recorded gap of a real card; use it once
+    uint16_t fdt_n = ISO14A_FDT_N;
+    if (g_em_answer_gap_fc != 0) {
+        fdt_n = em_gap_to_fdt_n(g_em_answer_gap_fc);
+        g_em_answer_gap_fc = 0;
+    }
+    return EmSendCmdParFdt(resp, respLen, par, collision, fdt_n);
 }
 int EmSendCmd(uint8_t *resp, uint16_t respLen) {
     return EmSendCmdEx(resp, respLen, false);
