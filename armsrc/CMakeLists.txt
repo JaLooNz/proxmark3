@@ -107,6 +107,7 @@ set(SRC_ISO15693
 
 set(SRC_ISO14443a
         iso14443a.c
+        em_gap.c
         secc.c
         mifareutil.c
         mifarecmd.c
