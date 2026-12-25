@@ -91,7 +91,18 @@ static uint16_t crc_b(const uint8_t* d, int n) {
 static FILE* expect;
 static double frame_start, frame_end;
 static FILE* truth;
+static int keep_times = 0;     // the reader waits as long as EMV asks for, in the named scenarios
+static double last_end = 0;    // of the frame before
+static int last_card = 0;      // it was of the card
+static void reader_waits(int poll) {
+    double t = last_end + (poll ? 71000 : last_card ? 7300 : 0);  // 69156 before a poll, 6780 after an answer
+    if (keep_times && last_end > 0 && now < t) {
+        now = t;
+    }
+}
 static void note(const char* w, const uint8_t* d, int n) {
+    last_end = frame_end;
+    last_card = w[2] == 'C';
     if (!truth) {
         truth = fopen("truth.txt", "w");
     }
@@ -129,6 +140,7 @@ static void pauses_a(const int* b, int n) {  // data bits, SOC/EOC added
     now += 128;
 }
 static void reader_a(const uint8_t* d, int n, int crc, int bits, int log) {
+    reader_waits(bits == 7);
     uint8_t f[300];
     memcpy(f, d, n);
     if (crc) {
@@ -259,6 +271,7 @@ static void card_a(const uint8_t* d, int n, int crc) {
     now += 256;
 }
 static void reader_b(const uint8_t* d, int n, int log) {
+    reader_waits(n == 3 && d[0] == 0x05);
     uint8_t f[300];
     memcpy(f, d, n);
     uint16_t c = crc_b(f, n);
@@ -679,7 +692,7 @@ static void activate_a(int uidlen, int iso4, int wup) {
         gap();
         uint8_t rats[2] = {0xE0, 0x80};  // FSDI 8, CID 0
         reader_a(rats, 2, 1, 0, 1);
-        uint8_t ats[4] = {0x04, 0x68, 0x81, 0x02};  // TL,T0(TB+TC,FSCI8),TB(FWI8,SFGI1),TC(CID)
+        uint8_t ats[4] = {0x04, 0x68, 0x41, 0x02};  // TL,T0(TB+TC,FSCI8),TB(FWI4,SFGI1),TC(CID)
         card_a(ats, 4, 1);
         now += 12000;  // start-up frame guard time after the ATS (exceeds SFGT for SFGI=1)
         gap();
@@ -689,6 +702,11 @@ static void activate_a(int uidlen, int iso4, int wup) {
         card_a(ppsr, 1, 1);
     }
     bn = 0;
+}
+
+// no answer: the reader waits out FWI 4 and what EMV adds, 114688
+static void no_answer(void) {
+    now += 120000;
 }
 
 // one part-4 exchange: reader I-block command, card I-block answer, block number toggles
@@ -744,6 +762,7 @@ static void chaining_demo(void) {
     reader_a(p, 24, 1, 0, 1);
     uint8_t ack[1] = {0xA2 | (bn & 1)};
     card_a(ack, 1, 1);  // R(ACK)
+    bn++;
     uint8_t f[3] = {0x02 | (bn & 1), 0x5A, 0x00};
     reader_a(f, 3, 1, 0, 1);  // final block
     uint8_t q[24];
@@ -752,7 +771,9 @@ static void chaining_demo(void) {
         q[i] = 0x80 + i;
     }
     card_a(q, 24, 1);
-    reader_a(ack, 1, 1, 0, 1);  // reader R(ACK)
+    bn++;
+    ack[0] = 0xA2 | (bn & 1);
+    reader_a(ack, 1, 1, 0, 1);  // reader R(ACK), asks for the next block
     uint8_t g[3] = {0x02 | (bn & 1), 0x90, 0x00};
     card_a(g, 3, 1);
     bn++;
@@ -787,7 +808,7 @@ static void bad_parity_cmd(void) {
     pauses_a(b, k);
     frame_end = pause_end;
     note("A R", f, n);
-    now += 20000;
+    no_answer();
     gap();
 }
 
@@ -799,18 +820,22 @@ static void bad_crc_cmd(void) {
     f[n++] = c;
     f[n++] = c >> 8;
     reader_a(f, n, 0, 0, 1);  // send with the broken CRC, no card answer
+    no_answer();
     gap();
 }
 
-// a lost answer recovered with R(NAK) then R(ACK)
+// a lost command: the card says R(ACK) with its last number to the R(NAK), and gets the command again
 static void recovery(void) {
     uint8_t q[3] = {0x02 | (bn & 1), 0x00, 0xCA};
     reader_a(q, 3, 1, 0, 1);  // command, no card answer (lost)
-    now += 20000;  // reader waits out the frame waiting time, then recovers
+    no_answer();
     uint8_t nak[1] = {0xB2 | (bn & 1)};
     reader_a(nak, 1, 1, 0, 1);  // R(NAK)
-    uint8_t ack[1] = {0xA2 | (bn & 1)};
+    uint8_t ack[1] = {0xA2 | ((bn + 1) & 1)};
     card_a(ack, 1, 1);  // R(ACK) resync
+    reader_a(q, 3, 1, 0, 1);
+    uint8_t ok[3] = {0x02 | (bn & 1), 0x90, 0x00};
+    card_a(ok, 3, 1);
     bn++;
     gap();
 }
@@ -846,7 +871,7 @@ static void emv_transaction(void) {
     // presence check: the reader polls the active card with an R-block, the card acknowledges
     uint8_t rchk[1] = {(uint8_t)(0xB2 | (bn & 1))};
     reader_a(rchk, 1, 1, 0, 1);
-    uint8_t rack[1] = {(uint8_t)(0xA2 | (bn & 1))};
+    uint8_t rack[1] = {(uint8_t)(0xA2 | ((bn - 1) & 1))};  // number of its last block
     card_a(rack, 1, 1);
     gap();
     apdu_x(GAC_C, sizeof(GAC_C), GAC_R, sizeof(GAC_R));
@@ -872,7 +897,7 @@ static void scenario_exceptions(void) {
     card_a(sak, 1, 1);
     uint8_t rats[2] = {0xE0, 0x80};
     reader_a(rats, 2, 1, 0, 1);
-    uint8_t ats[4] = {0x04, 0x62, 0x80, 0x02};  // T0 FSCI = 2 -> the card's frame size is 32 bytes
+    uint8_t ats[4] = {0x04, 0x62, 0x40, 0x02};  // T0 FSCI = 2 -> the card's frame size is 32 bytes
     card_a(ats, 4, 1);
     now += 12000;
     gap();
@@ -883,11 +908,11 @@ static void scenario_exceptions(void) {
     big[0] = 0x02 | (bn & 1);
     for (int i = 1; i < 41; i++) { big[i] = i; }
     reader_a(big, 41, 1, 0, 1);
-    now += 20000; gap();
+    no_answer(); gap();
     // reserved PCB (0x40 is not a valid I/R/S block); the card stays silent
     uint8_t bad[3] = {0x40, 0x00, 0x00};
     reader_a(bad, 3, 1, 0, 1);
-    now += 20000; gap();
+    no_answer(); gap();
     // out of sequence: halt the card, then send a part-4 block; the card stays silent
     uint8_t halt[2] = {0x50, 0x00};
     reader_a(halt, 2, 1, 0, 1);
@@ -896,11 +921,30 @@ static void scenario_exceptions(void) {
     reader_a(seq, 4, 1, 0, 1);
     now += 20000; gap();
 }
+
+// type B activation and two blocks that keep the protocol, session_b() sends random data
+static void blocks_b(void) {
+    reader_b(BYTES(0x05, 0, 8), 1);
+    card_b(BYTES(0x50, 0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0x00, 0x81, 0x41));  // 106 kbit/s, FSCI 8, FWI 4
+    gap();
+    reader_b(BYTES(0x1D, 0x11, 0x22, 0x33, 0x44, 0, 8, 1, 0), 1);
+    card_b(BYTES(0x00));
+    gap();
+    for (int k = 0; k < 2; k++) {
+        reader_b(BYTES(0x02 | k, 0x00, 0xB0, 0x00, k, 0x04), 1);
+        card_b(BYTES(0x02 | k, 0x11, 0x22, 0x33, 0x44, 0x90, 0x00));
+        gap();
+    }
+    reader_b(BYTES(0xC2), 1);  // S(DESELECT)
+    card_b(BYTES(0xC2));
+    gap();
+}
+
 static void scenario_full(void) {
     activate_a(7, 1, 0);
     emv_transaction();
     gap();
-    session_b(0, 0);  // type B activation and blocks, so both technologies are polled
+    blocks_b();  // type B activation and blocks, so both technologies are polled
     gap();
     field_off(220000);  // field power-off (~16 ms, longer than a reset)
     now += 100000;      // field on and idle before the first command (guard after the field came)
@@ -928,6 +972,7 @@ static void scenario_errors(void) {
     bad_parity_cmd();
     recovery();
     field_off(100000);
+    now += 100000;      // guard before the first command after the field returns
     activate_a(4, 1, 1);
     apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
     field_off(8000);
@@ -1264,6 +1309,7 @@ int main(int c, char** v) {
     field_event(1);  // the field is on at the start, so the first off/on cycle has a reference
     now += 100000;   // start-up guard before the first command after the field came on
     // plan: A21 = type A, reader 424, card 212; or a named scenario
+    keep_times = pl[0] >= 'a';
     if (!strcmp(pl, "full")) {
         scenario_full();
     } else if (!strcmp(pl, "uid4")) {
