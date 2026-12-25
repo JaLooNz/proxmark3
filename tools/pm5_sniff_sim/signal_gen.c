@@ -1060,6 +1060,15 @@ static void scenario_pcd_exceptions(void) {
         }
         good_answer();
     }
+    // an answer after the waiting time (FWI 4, 65536) and what EMV lets a reader wait beyond it (407136), no S(WTX)
+    read_command();
+    pause_end += 128 * 3906;
+    good_answer();
+    if (!reader_fails) {
+        bn--;
+        reader_a(BYTES(0xB2 | (bn & 1)), 1, 0, 1);
+        good_answer();
+    }
     // a chain with more than the 258 bytes that a short APDU can get
     read_command();
     for (int k = 0; k < 10; k++) {

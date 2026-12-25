@@ -483,6 +483,8 @@ while true; do
       if ! CheckExecute "transit mfc selftest"      "$CLIENTBIN -c 'hf mf view --selftest'" "Transit selftest \\( ok \\)"; then break; fi
       if ! CheckExecute "transit mfdes selftest"    "$CLIENTBIN -c 'hf mfdes view --selftest'" "Transit selftest \\( ok \\)"; then break; fi
       if ! CheckExecute "transit mfu selftest"      "$CLIENTBIN -c 'hf mfu view --selftest'" "Transit selftest \\( ok \\)"; then break; fi
+      if ! CheckExecute "hf 14a faultsim list"      "$CLIENTBIN -c 'hf 14a faultsim --list'" "late +\\| answer after"; then break; fi
+      if ! CheckExecute "hf 14b faultsim type"      "$CLIENTBIN -c 'hf 14b faultsim -f uid-bcc'" "Unknown fault"; then break; fi
       if ! CheckExecute "transit st25tb selftest"   "$CLIENTBIN -c 'hf 14b view --selftest'" "Transit selftest \\( ok \\)"; then break; fi
       if ! CheckExecute "transit felica selftest"   "$CLIENTBIN -c 'hf felica dump --selftest'" "Transit selftest \\( ok \\)"; then break; fi
       if ! CheckExecute "transit calypso selftest"  "$CLIENTBIN -c 'hf calypso info --selftest'" "Transit selftest \\( ok \\)"; then break; fi

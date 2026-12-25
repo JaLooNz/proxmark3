@@ -1175,6 +1175,10 @@ static int CmdHF14BSim(const char *Cmd) {
     return PM3_SUCCESS;
 }
 
+static int CmdHF14BFaultSim(const char *Cmd) {
+    return faultsim_14(Cmd, true);
+}
+
 static int CmdHF14BSniff(const char *Cmd) {
 
     CLIParserContext *ctx;
@@ -3601,6 +3605,7 @@ static command_t CommandTable[] = {
     {"---------", CmdHelp,             AlwaysAvailable, "----------------------- " _CYAN_("Operations") " -----------------------"},
     {"apdu",      CmdHF14BAPDU,        IfPm3Iso14443b,  "Send ISO 14443-4 APDU to tag"},
     {"dump",      CmdHF14BDump,        IfPm3Iso14443b,  "Read all memory pages of an ISO-14443-B tag, save to file"},
+    {"faultsim",  CmdHF14BFaultSim,    AlwaysAvailable, "Simulate a card that breaks the rules, to test a reader"},
     {"info",      CmdHF14Binfo,        IfPm3Iso14443b,  "Tag information"},
     {"ndefread",  CmdHF14BNdefRead,    IfPm3Iso14443b,  "Read NDEF file on tag"},
     {"raw",       CmdHF14BRaw,         IfPm3Iso14443b,  "Send raw hex data to tag"},

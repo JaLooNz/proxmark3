@@ -2254,6 +2254,165 @@ static int CmdHF14AAntiFuzz(const char *Cmd) {
     return PM3_SUCCESS;
 }
 
+typedef struct {
+    const char *name;
+    const char *desc;
+} faultsim_name_t;
+
+// by hf14_fault_t
+static const faultsim_name_t faultsim_names[FAULT_COUNT] = {
+    {"uid-bcc",      "UID with a wrong check byte"},
+    {"uid-short",    "UID of 3 bytes"},
+    {"uid-long",     "UID of 9 bytes"},
+    {"sak-long",     "SAK of 5 bytes"},
+    {"cascade",      "UID goes on at the third level"},
+    {"ats-tl",       "ATS that says 255 bytes and has 5"},
+    {"ats-long",     "ATS of 254 bytes, 255 for a reader with 256"},
+    {"ats-reserved", "ATS with FSCI, FWI and SFGI 15"},
+    {"atqb-short",   "ATQB of 6 bytes"},
+    {"atqb-long",    "ATQB of 18 bytes"},
+    {"overlong",     "block 44 bytes over the size the reader takes"},
+    {"pcb",          "block with a reserved PCB"},
+    {"nak",          "R(NAK), only a reader may send it"},
+    {"deselect",     "S(DESELECT) nobody asked for"},
+    {"crc",          "block with a wrong CRC"},
+    {"blocknum",     "block with the other number"},
+    {"wtx-0",        "waiting time extension by 0"},
+    {"wtx-63",       "waiting time extension by 63"},
+    {"chain",        "chained answer of 600 bytes"},
+    {"chain-long",   "chained answer of 66000 bytes"},
+    {"late",         "answer after the waiting time, no extension asked"},
+    {"mute",         "no answer until the next activation"},
+};
+
+static bool faultsim_has(int fault, bool type_b) {
+    if (type_b) {
+        return fault >= FAULT_ATQB_SHORT;
+    }
+    return fault != FAULT_ATQB_SHORT && fault != FAULT_ATQB_LONG;
+}
+
+static void faultsim_print(const hf14_faultsim_resp_t *r) {
+    PrintAndLogEx(NORMAL, "");
+    PrintAndLogEx(INFO, " fault        | sent  | refused | used  | other | ");
+    PrintAndLogEx(INFO, "--------------+-------+---------+-------+-------+-------------------");
+    for (int i = 0; i < FAULT_COUNT; i++) {
+        if (r->fault[i].sent == 0) {
+            continue;
+        }
+        const char *note = "";
+        if (r->pending == i) {
+            note = _RED_("nothing came after the last");
+        } else if (r->fault[i].used) {
+            // a reader replaces the reserved values and goes on
+            note = (i == FAULT_ATS_RESERVED) ? _GREEN_("ok") : _RED_("reader went on");
+        } else if (r->fault[i].refused) {
+            note = _GREEN_("ok");
+        }
+        PrintAndLogEx(INFO, " %-12s | %5u | %7u | %5u | %5u | %s", faultsim_names[i].name,
+                      r->fault[i].sent, r->fault[i].refused, r->fault[i].used, r->fault[i].other, note);
+    }
+    PrintAndLogEx(NORMAL, "");
+}
+
+// `hf 14a faultsim` and `hf 14b faultsim`
+int faultsim_14(const char *Cmd, bool type_b) {
+
+    CLIParserContext *ctx;
+    CLIParserInit(&ctx, type_b ? "hf 14b faultsim" : "hf 14a faultsim",
+                  "Simulates a card that breaks ISO14443 on purpose, to see how a reader takes it.\n"
+                  "One fault per activation, sound otherwise. The table at the end tells what the\n"
+                  "reader did next: refused it (asked again, ended the session) or used it.\n"
+                  "Warning! A reader that fails may hang. Test only readers you may test.",
+                  type_b ?
+                  "hf 14b faultsim --list          -> the faults\n"
+                  "hf 14b faultsim                 -> all of them in turn\n"
+                  "hf 14b faultsim -f late --ms 500" :
+                  "hf 14a faultsim --list          -> the faults\n"
+                  "hf 14a faultsim                 -> all of them in turn\n"
+                  "hf 14a faultsim -f crc -f pcb   -> these two in turn\n"
+                  "hf 14a faultsim -f late --ms 500");
+
+    void *argtable[] = {
+        arg_param_begin,
+        arg_strx0("f", "fault", "<name>", "fault to send, several are taken in turn (def: all)"),
+        arg_int0(NULL, "ms", "<dec>", "late: ms after the waiting time of 39 ms is over (def: 40)"),
+        arg_int0(NULL, "after", "<dec>", "sound answers to commands before a wrong block (def: 0)"),
+        arg_lit0("l", "list", "list the faults"),
+        arg_param_end
+    };
+    CLIExecWithReturn(ctx, Cmd, argtable, true);
+
+    hf14_faultsim_t param = { .faults = 0 };
+    struct arg_str *names = arg_get_str(ctx, 1);
+    for (int n = 0; n < names->count; n++) {
+        int i = 0;
+        while (i < FAULT_COUNT && (faultsim_has(i, type_b) == false || strcmp(names->sval[n], faultsim_names[i].name) != 0)) {
+            i++;
+        }
+        if (i == FAULT_COUNT) {
+            PrintAndLogEx(FAILED, "Unknown fault `%s`, see " _YELLOW_("--list"), names->sval[n]);
+            CLIParserFree(ctx);
+            return PM3_EINVARG;
+        }
+        param.faults |= 1u << i;
+    }
+    int late = arg_get_int_def(ctx, 2, 40);
+    int after = arg_get_int_def(ctx, 3, 0);
+    bool list = arg_get_lit(ctx, 4);
+    CLIParserFree(ctx);
+
+    if (list) {
+        for (int i = 0; i < FAULT_COUNT; i++) {
+            if (faultsim_has(i, type_b)) {
+                PrintAndLogEx(INFO, " %-12s | %s", faultsim_names[i].name, faultsim_names[i].desc);
+            }
+        }
+        return PM3_SUCCESS;
+    }
+
+    if (late < 0 || late > 60000 || after < 0 || after > 1000) {
+        PrintAndLogEx(FAILED, "--ms must be 0 to 60000, --after 0 to 1000");
+        return PM3_EINVARG;
+    }
+
+    if (g_session.pm3_present == false) {
+        PrintAndLogEx(FAILED, "No Proxmark3 connected");
+        return PM3_ENOTTY;
+    }
+
+    param.late_ms = late;
+    param.after = after;
+    if (param.faults == 0) {
+        for (int i = 0; i < FAULT_COUNT; i++) {
+            param.faults |= faultsim_has(i, type_b) ? (1u << i) : 0;
+        }
+    }
+
+    uint16_t cmd = type_b ? CMD_HF_ISO14443B_FAULTSIM : CMD_HF_ISO14443A_FAULTSIM;
+    PrintAndLogEx(INFO, "Press " _GREEN_("pm3 button") " or " _GREEN_("<Enter>") " to stop and see the result");
+    clearCommandBuffer();
+    SendCommandNG(cmd, (uint8_t *)&param, sizeof(param));
+
+    PacketResponseNG resp;
+    memset(&resp, 0, sizeof(resp));
+    int res = WaitForSimulation(cmd, &resp);
+    if (res != PM3_SUCCESS && res != PM3_EOPABORTED) {
+        PrintAndLogEx(FAILED, "Simulation failed ( %d )", res);
+        return res;
+    }
+    if (resp.cmd == cmd && resp.length == sizeof(hf14_faultsim_resp_t)) {
+        faultsim_print((const hf14_faultsim_resp_t *)resp.data.asBytes);
+    }
+
+    PrintAndLogEx(HINT, "Hint: Try `" _YELLOW_("%s list") "` to view the frames", type_b ? "hf 14b" : "hf 14a");
+    return PM3_SUCCESS;
+}
+
+static int CmdHF14AFaultSim(const char *Cmd) {
+    return faultsim_14(Cmd, false);
+}
+
 static int CmdHF14AChaining(const char *Cmd) {
 
     CLIParserContext *ctx;
@@ -4882,6 +5041,7 @@ static command_t CommandTable[] = {
     {"config",      CmdHf14AConfig,       IfPm3Iso14443a,  "Configure 14a settings (use with caution)"},
     {"cuids",       CmdHF14ACUIDs,        IfPm3Iso14443a,  "Collect n>0 ISO14443-a UIDs in one go"},
     {"enum",        CmdHF14AEnum,         IfPm3Iso14443a,  "Enumerate all ISO14443-a tags in the field"},
+    {"faultsim",    CmdHF14AFaultSim,     AlwaysAvailable, "Simulate a card that breaks the rules, to test a reader"},
     {"info",        CmdHF14AInfo,         IfPm3Iso14443a,  "Tag information"},
     {"sim",         CmdHF14ASim,          IfPm3Iso14443a,  "Simulate ISO 14443-a tag"},
     {"simaid",      CmdHF14AAIDSim,       IfPm3Iso14443a,  "Simulate ISO 14443-a AID Selection"},

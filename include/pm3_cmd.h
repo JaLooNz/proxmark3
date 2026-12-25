@@ -267,6 +267,53 @@ typedef struct {
 } PACKED hf14a_antifuzz_t;
 PM3_STATIC_ASSERT(sizeof(hf14a_antifuzz_t) == 2, hf14a_antifuzz_t);
 
+// "hf 14a faultsim" / "hf 14b faultsim" - what the simulated card does wrong
+typedef enum {
+    FAULT_UID_BCC = 0,   // type A only, up to FAULT_ATS_RESERVED
+    FAULT_UID_SHORT,
+    FAULT_UID_LONG,
+    FAULT_SAK_LONG,
+    FAULT_CASCADE,
+    FAULT_ATS_TL,
+    FAULT_ATS_LONG,
+    FAULT_ATS_RESERVED,
+    FAULT_ATQB_SHORT,    // type B only
+    FAULT_ATQB_LONG,     // type B only
+    FAULT_OVERLONG,
+    FAULT_PCB,
+    FAULT_NAK,
+    FAULT_DESELECT,
+    FAULT_CRC,
+    FAULT_BLOCKNUM,
+    FAULT_WTX_0,
+    FAULT_WTX_63,
+    FAULT_CHAIN,
+    FAULT_CHAIN_LONG,
+    FAULT_LATE,
+    FAULT_MUTE,
+    FAULT_COUNT
+} hf14_fault_t;
+
+// For CMD_HF_ISO14443A_FAULTSIM, CMD_HF_ISO14443B_FAULTSIM
+typedef struct {
+    uint32_t faults;     // bit n: hf14_fault_t n, taken in turn, one per activation
+    uint16_t late_ms;    // FAULT_LATE: how long after the waiting time ran out
+    uint16_t after;      // sound answers to I-blocks before a wrong one
+} PACKED hf14_faultsim_t;
+PM3_STATIC_ASSERT(sizeof(hf14_faultsim_t) == 8, hf14_faultsim_t);
+
+// Reply of the same, how the reader took each fault
+typedef struct {
+    struct {
+        uint16_t sent;
+        uint16_t refused;    // asked again, ended the session or polled anew
+        uint16_t used;       // went on as if the answer were good
+        uint16_t other;      // a frame that fits neither, or damaged
+    } PACKED fault[FAULT_COUNT];
+    uint8_t pending;     // the fault that nothing came after until the end, FAULT_COUNT for none
+} PACKED hf14_faultsim_resp_t;
+PM3_STATIC_ASSERT(sizeof(hf14_faultsim_resp_t) == 177, hf14_faultsim_resp_t);
+
 // For CMD_HF_SNIFF
 typedef struct {
     uint32_t samplesToSkip;
@@ -1879,6 +1926,8 @@ typedef struct {
 #define CMD_LF_HITAG_ELOAD 0x0376
 
 #define CMD_HF_ISO14443A_ANTIFUZZ 0x0380
+#define CMD_HF_ISO14443A_FAULTSIM 0x0390
+#define CMD_HF_ISO14443B_FAULTSIM 0x0395
 #define CMD_HF_ISO14443B_SIMULATE 0x0381
 #define CMD_HF_ISO14443B_SNIFF 0x0382
 
