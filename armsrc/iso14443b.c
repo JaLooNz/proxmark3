@@ -29,6 +29,7 @@
 #include "appmain.h"
 #include "BigBuf.h"
 #include "cmd.h"
+#include "em_gap.h"
 #include "usb_read_ng.h"
 #include "fpga_loader.h"
 #include "commonutil.h"
@@ -810,13 +811,32 @@ static bool GetIso14443bCommandFromReader(uint8_t *received, uint16_t *len, bool
 
 // returns the SSP clock count when the subcarrier comes on, the answer's start;
 // <ref> is the SSP clock count the TR0 is counted from (the reader's EOF)
+// The gap to put before the next emulated type B answer, in carrier periods, 0
+// for the simulator's own frame delay TR0. A replay sets it before each answer;
+// it is used once and then cleared. Kept in the image (no caller yet) so a
+// host-driven replay can reach it. See em_gap.c.
+static uint32_t g_sim14b_answer_gap_fc = 0;
+
+__attribute__((used)) void EmSetAnswerGapB(uint32_t gap_fc) {
+    g_sim14b_answer_gap_fc = gap_fc;
+}
+
 static uint32_t TransmitFor14443b_AsTag(const uint8_t *response, uint16_t len, uint32_t ref) {
 
     // Signal field is off with the appropriate LED
     LED_D_OFF();
 
-    // TR0, what is left of it
-    while (GetCountSspClk() - ref < SIM14B_TR0_TICKS) {};
+    // TR0, what is left of it. A replay may ask for the recorded gap of a real
+    // card instead, when that gap is longer than the frame delay; use it once.
+    uint32_t wait_ticks = SIM14B_TR0_TICKS;
+    if (g_sim14b_answer_gap_fc != 0) {
+        uint32_t gap_ticks = em_gap_b_ticks(g_sim14b_answer_gap_fc);
+        if (gap_ticks > wait_ticks) {
+            wait_ticks = gap_ticks;
+        }
+        g_sim14b_answer_gap_fc = 0;
+    }
+    while (GetCountSspClk() - ref < wait_ticks) {};
 
     // first TR1 byte loaded before BPSK is on; no SSC reset, it would drop this byte
     while (FPGA_SSC_TX_Ready() == false) {};

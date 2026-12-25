@@ -34,3 +34,12 @@ uint16_t em_gap_to_fdt_n(uint32_t gap_fc) {
     }
     return (uint16_t)n;
 }
+
+uint32_t em_gap_b_ticks(uint32_t gap_fc) {
+
+    // a gap of a millisecond or less: leave the simulator its own TR0
+    if (gap_fc <= EM_GAP_ONE_MS_FC) {
+        return 0;
+    }
+    return gap_fc / EM_GAP_B_FC_PER_TICK;
+}

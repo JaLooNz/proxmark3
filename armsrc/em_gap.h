@@ -45,6 +45,9 @@
 // the slot is a uint16_t, so this is as far as a gap can reach (about 0.6 s)
 #define EM_GAP_FDT_N_MAX       0xFFFFu
 
+// in the type B simulator an SSP clock tick is 32 carrier periods
+#define EM_GAP_B_FC_PER_TICK   32u
+
 /**
  * The answer slot fdt_n that reproduces a recorded gap.
  * @param gap_fc the gap in carrier periods (13.56 MHz)
@@ -52,5 +55,14 @@
  *         slot that places the answer at the recorded gap, clamped to the range
  */
 uint16_t em_gap_to_fdt_n(uint32_t gap_fc);
+
+/**
+ * The wait before a type B answer that reproduces a recorded gap, in SSP clock
+ * ticks from the end of the reader frame.
+ * @param gap_fc the gap in carrier periods (13.56 MHz)
+ * @return 0 for a gap of a millisecond or less, which leaves the simulator its
+ *         own frame delay TR0, otherwise the ticks to wait for the recorded gap
+ */
+uint32_t em_gap_b_ticks(uint32_t gap_fc);
 
 #endif
