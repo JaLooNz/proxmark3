@@ -107,6 +107,7 @@ set(SRC_ISO15693
 
 set(SRC_ISO14443a
         iso14443a.c
+        em_gap.c
         secc.c
         mifareutil.c
         mifarecmd.c
@@ -245,6 +246,20 @@ else ()
     set(SRC_RGB_INDICATOR)
 endif ()
 
+# PM5 14a sniffer: decoders, and its FPGA image, embedded and loaded into FPGA SRAM by `hf 14a sniff` (pm5_sniffimg.c).
+# Build without the image with -DPM5_SNIFF_IMAGE= (empty): the sniffer then stays at 106 kbit/s.
+if (PM5)
+    set(PM5_SNIFF_IMAGE ${CMAKE_CURRENT_LIST_DIR}/../fpga/fpga_pm5_sniff14a.bin CACHE STRING "PM5 14a sniffer FPGA image")
+    set(PM5_HF_ABC_IMAGE ${CMAKE_CURRENT_LIST_DIR}/../fpga/fpga_pm5_hf_abc.bin CACHE STRING "PM5 combined 14a/14b sniffer FPGA image")
+    set(SRC_PM5_SNIFF pm5_sniff_hbr.c pm5_edges.c)
+    if (NOT "${PM5_SNIFF_IMAGE}" STREQUAL "")
+        list(APPEND SRC_PM5_SNIFF pm5_sniffimg.c iso14443ab.c iso14443ab_miller.c felica_sniff.c sniff_field.c sniff_live.c)
+        list(APPEND APP_CFLAGS -DPM5_SNIFF_EMBED)
+    endif ()
+else ()
+    set(SRC_PM5_SNIFF)
+endif ()
+
 if ("${APP_CFLAGS}" MATCHES "WITH_HITAG")
     set(SRC_HITAG
             ../common/hitag2/hitag2_crypto.c
@@ -339,6 +354,7 @@ set(THUMBSRC
         ${SRC_ZX}
         ${SRC_BWM_CHARGER}
         ${SRC_RGB_INDICATOR}
+        ${SRC_PM5_SNIFF}
         appmain.c
         printf.c
         dbprint.c
@@ -523,6 +539,33 @@ add_custom_command(
         VERBATIM
 )
 
+# ---------------- 3b. Create pm5_sniff_bit.o ----------------
+#  The PM5 sniffer images as _binary_obj_pm5_sniff_bin_start / _end (hf 14a sniff) and pm5_hf_abc (hf 14ab sniff), in flash, linked
+#  as objects
+if (PM5 AND NOT "${PM5_SNIFF_IMAGE}" STREQUAL "")
+    set(PM5_SNIFF_O)
+    foreach (img pm5_sniff:${PM5_SNIFF_IMAGE} pm5_hf_abc:${PM5_HF_ABC_IMAGE})
+        string(FIND "${img}" ":" sep)
+        string(SUBSTRING "${img}" 0 ${sep} name)
+        math(EXPR sep "${sep} + 1")
+        string(SUBSTRING "${img}" ${sep} -1 file)
+        get_filename_component(obj ${OBJDIR}/${name}_bit.o ABSOLUTE)
+        add_custom_command(
+                OUTPUT ${obj}
+                WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+                COMMAND ${CMAKE_COMMAND} -E copy ${file} ${OBJDIR_NAME}/${name}.bin
+                COMMAND ${CMAKE_OBJCOPY} -O elf32-littlearm -I binary -B arm --rename-section .data=.rodata.${name},alloc,load,readonly,data,contents ${OBJDIR_NAME}/${name}.bin ${obj}
+                DEPENDS ${file}
+                COMMENT "Call the objcopy to convert the PM5 sniffer image ${name} to elf file."
+                VERBATIM
+        )
+        set_source_files_properties(${obj} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+        list(APPEND PM5_SNIFF_O ${obj})
+    endforeach ()
+else ()
+    set(PM5_SNIFF_O)
+endif ()
+
 # ---------------- 4. Create version_pm3.c ----------------
 if (SKIP_FPGA_EMBED)  # If pack fpga bit files to arm, we need from step1,2,3 start build, otherwise skip step2,3.
     set(FPGA_ALL_O_MKVERSION_DEP)  # <-- Important, unset it will let this step(4) no DEPENDS with 'FPGA_ALL_O'.
@@ -553,7 +596,7 @@ target_link_libraries(fullimage_objs PRIVATE ${LIBS}) # include paths of pm5_at3
 target_compile_options(fullimage_objs PRIVATE -flto=auto)
 set_property(SOURCE ${ARMSRC} ${VERSIONSRC} string.c APPEND PROPERTY COMPILE_OPTIONS -fno-lto)
 
-add_executable(fullimage.stage0.elf $<TARGET_OBJECTS:fullimage_objs>)
+add_executable(fullimage.stage0.elf $<TARGET_OBJECTS:fullimage_objs> ${PM5_SNIFF_O})
 set_target_properties(fullimage.stage0.elf PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${OBJDIR}"
         OUTPUT_NAME "fullimage.stage0"
@@ -583,7 +626,7 @@ add_custom_command(
 )
 set_source_files_properties(${LOGBLOB_O} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 
-add_executable(fullimage.stage1.elf $<TARGET_OBJECTS:fullimage_objs> ${LOGBLOB_O})
+add_executable(fullimage.stage1.elf $<TARGET_OBJECTS:fullimage_objs> ${PM5_SNIFF_O} ${LOGBLOB_O})
 set_target_properties(fullimage.stage1.elf PROPERTIES # The 'fullimage.stage1.elf' output to ${OBJDIR}
         RUNTIME_OUTPUT_DIRECTORY "${OBJDIR}"
         OUTPUT_NAME "fullimage.stage1"

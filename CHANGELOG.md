@@ -15,6 +15,15 @@ This project uses the changelog in accordance with [keepchangelog](http://keepac
 - Fixed `hf mfu wrbl` - a write refused by the card was reported as a time out (@Antiklesys)
 - Fixed `lf t55xx config -c` - FSK1, FSK2a and BIa block 0 with inverse data bit now set the right polarity (@iceman1001)
 - Fixed `hf readerid` - weak FeliCa steps were still missed or taken for ISO14443-A, step threshold now 12 (@iceman1001)
+- Added `hf 14ab sniff` / `hf abc sniff` tell the field of the reader, live and in the summary - PM5
+- Added `hf 14ab sniff --live` / `hf abc sniff --live` - PM5, over USB, BLE and Wi-Fi, shows the frames while the sniff runs, counts unanswered polling, warns of a bad signal, writes to a file
+- Added `hf abc sniff` / `hf abc list` - PM5, ISO14443-A, B and FeliCa in one session, `trace check` and `trace export` with `-t abc`
+- Added `tools/pm5_sniff_sim` - signal generator and test bench for the combined PM5 sniffer, tests for `trace check`
+- Added `trace check` - ISO14443 traces against ISO/IEC 14443-3/-4 and EMV Contactless Level 1: timing, anticollision, activation, chaining, S(WTX), presence check, S(DESELECT), noise before an answer (EMD), and whether reader and card look like EMV
+- Added `trace export` - ISO14443 traces as frame list CSV, FrameLayer and HigherLayer XML
+- Added `hf 14ab sniff` - follows a type A PPS and a type B ATTRIB to 212 / 424 / 848 kbit/s, reports the level of the cards
+- Changed `hf 14ab sniff`, `hf abc sniff` - finds the pauses of a type A reader at 212 - 848 kbit/s by their edge, 95 % of the frames in simulation, 93 % before
+- Added `hf 14ab sniff` / `hf 14ab list` - PM5, combined ISO14443-A/B sniffer, the card side follows the last polling command
 - Changed `hf mf info` / `hf 14a info` - detects OTP 2.0 magic tags by nonce timing (@mishamyte)
 - Changed `magic_cards_notes.md` - how Iron Logic readers filter OTP / FUID, OTP 2.0 and MF-3 tags, identifying a personalized OTP 2.0 (@mishamyte)
 - Fixed `lf t55xx config` - `-i` was dropped when given with a modulation, now toggles the polarity it sets (@iceman1001)
@@ -792,6 +801,10 @@ This project uses the changelog in accordance with [keepchangelog](http://keepac
 - Changed `lf cotag sim` - add and default to passive mode, improve field drop and activation sequence detection (@towelbyte)
 - Fixed `lf noralsy clone` and `sim` - CN above 9999999 and years outside 1961-2060 are refused instead of cut (@matrix)
 - Fixed `trace list` - Topaz commands end at the frames their code takes, ISO14443-A frames in Topaz traces and ISO15693 frames in iCLASS traces get their own CRC, five byte ISO14443-A answers and FeliCa frames get a real CRC check  (@matrix)
+- Changed `hf 14a sniff` - PM5: decodes 212 / 424 / 848 kbit/s after a PPS, with a sniffer FPGA image loaded into SRAM (@cmac-chris)
+- Fixed `hf 14a sniff` - PM5: a sniff that fell behind once no longer stays deaf, the AT32's DMA is re-armed (@cmac-chris)
+- Changed `trace list` - trace lengths are 32-bit, so the client reads the PM5's whole trace (about 420 KB) (@cmac-chris)
+- Fixed `trace list` - Topaz commands end at the frames their code takes, ISO14443-A frames in Topaz traces and ISO15693 frames in iCLASS traces get their own CRC, five byte ISO14443-A answers and FeliCa frames get a real CRC check, frames of 256 bytes and more are checked and annotated whole (@matrix)
 - Fixed `trace list` annotations - none reads past its frame, SEOS answers are no longer shown as reader commands, contactless S-blocks, 14b slots, Xerox WUP2 and the Hitag µ field offsets are corrected (@matrix)
 - Fixed `trace list -t ht2` and `-c` - a frame over 30 bytes no longer overwrites the Hitag 2 state or stops the client, a frame longer than the rows shown no longer overflows the row buffer (@matrix)
 - Fixed `trace extract` - no write past the UID buffer or read past the trace, DESFire AES challenges are extracted again (@matrix)

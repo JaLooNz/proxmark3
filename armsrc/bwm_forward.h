@@ -57,6 +57,13 @@
 // usart_writebuffer_sync() call in reply_ng_internal()/reply_old().
 int bwm_fwd_writebuffer_sync(const uint8_t *data, size_t len);
 
+// The same without waiting, for a reply frame that comes in pieces while something else has to go on:
+// begin() with the length of the whole frame until it returns true, then add() all of it. With the last byte the
+// frame goes out in the background. False: the frame before is still on its way or the window is full.
+// Nothing is sent of a frame that is not complete when bwm_fwd_writebuffer_sync() comes.
+bool bwm_fwd_begin(uint16_t len);
+void bwm_fwd_add(const uint8_t *data, uint16_t len);
+
 // De-framed read: returns up to `len` raw NG bytes recovered from inbound
 // DATA_FORWARD frames, blocking-with-timeout like usart_read_ng().
 // Drop-in for usart_read_ng() as the receive_ng() read callback.

@@ -1,0 +1,28 @@
+== ok
+    none
+== badcrc
+    11 | 432024 | CRC: wrong, a collision, a transmission or a sniffing error
+== cut
+    11 | 432024 | length byte: it says 16, the frame has 12
+== tsn
+    11 | 432024 | polling, number of time slots: time slot number 02
+== slot
+    12 | 460216 | polling answers in the time slots: 20000 cycles after the command, 1 slots last from 32768 to 49152
+== pollen
+    12 | 473016 | polling answer length: 20 bytes to request code 0
+== code
+    12 | 454336 | answer code is the one of the command + 1: 09 to the command 06
+== idm
+    12 | 454336 | answer has the IDm of the command: another IDm
+== rate
+    12 | 454336 | answer at the bit rate of the command: another rate
+== two
+    13 | 483304 | one answer to a command: one more answer to the same command
+== late
+    12 | 842264 | answers in the time its PMm tells: 400000 cycles, 20480 at most
+== wait
+    12 | 451408 | waits for the time the PMm tells: next command after 3000 cycles without an answer, the card may take 458752
+== blocks
+    12 | 457408 | blocks read as many as asked for: 3 of 4, in a frame of 61 bytes
+== status
+    none

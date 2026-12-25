@@ -185,3 +185,5 @@ Standalone modes are disabled for now, to ease debugging.
 - [PM5 RGB Controller](./PM5_Controllers/PM5_RGB_Controller_RM.md)
 - [PM5 BWM Install](https://github.com/RfidResearchGroup/Proxmark5_BWM_esp32/blob/master/INSTALL.md)
 - [Compile the FPGA Image From Source](./Compiling_the_FGPA.md)
+- [PM5 14a sniffing at 212 / 424 / 848 kbit/s](./PM5-14A-SNIFF.md)
+- [PM5 sniffing ISO14443-A and B together](./PM5-14AB-SNIFF.md)

@@ -1,0 +1,102 @@
+== good A
+    [=]   none
+      > Reader  EMV, nothing speaks against it
+      >         typical for EMV: polls for A and B, HLTA after the ATQA while polling, selects 2PAY.SYS.DDF01, presence check with R(NAK)
+      > Card    fits EMV
+      > Seen    1 activations, chained blocks 2 by the reader 2 by the card, 2 S(WTX) (2 in a row at most)
+      >         2 presence checks with R(NAK), 0 with an empty I-block, 0 S(DESELECT)
+== good B
+    [=]   none
+      > Reader  EMV, nothing speaks against it
+      >         typical for EMV: polls for A and B, selects 2PAY.SYS.DDF01, presence check with R(NAK)
+      > Card    fits EMV
+      > Seen    1 activations, chained blocks 0 by the reader 0 by the card, 1 S(WTX) (1 in a row at most)
+      >         1 presence checks with R(NAK), 0 with an empty I-block, 0 S(DESELECT)
+== timeout, R(NAK), both cases good
+    [=]   none
+== ISO reader, CID, DESELECT
+    #1 EMV: polls with WUPA and WUPB: REQA / REQB instead
+    #3 EMV: type A frame delay after a card: 1300 cycles, 6780 needed
+    #5 EMV: type A frame delay after a card: 1300 cycles, 6780 needed
+    #7 EMV: type A frame delay after a card: 1300 cycles, 6780 needed
+    #7 EMV: RATS parameters: FSDI 5, CID 1
+    #9 EMV: block PCB coding: PCB 0A, CID or NAD used
+    #11 EMV: type A frame delay after a card: 1300 cycles, 6780 needed
+    #11 EMV: block PCB coding: PCB CA, CID or NAD used
+    #11 EMV: S(DESELECT): EMV readers end with a field reset, not with it
+      > Reader  ISO/IEC 14443, not EMV: polls with WUPA and WUPB, type A frame delay after a card, RATS parameters, block PCB coding, S(DESELECT)
+      > Card    fits EMV
+      > Seen    1 activations, chained blocks 0 by the reader 0 by the card, 0 S(WTX) (0 in a row at most)
+      >         0 presence checks with R(NAK), 0 with an empty I-block, 1 S(DESELECT)
+== chained block short
+    #15 EMV: chaining: 103 bytes, a chained block has 256
+== chain answered with I
+    #16 ISO + EMV: chaining: a chained block is not answered with R(ACK)
+== ack without chain
+    #16 ISO + EMV: chaining: R(ACK) where an I-block is due
+== wrong ack number
+    #16 ISO + EMV: block numbers: number 0, the card is at 1
+== card chain not continued
+    #17 ISO + EMV: chaining: the card's chain is not continued with R(ACK)
+== ack wrong number in card chain
+    #17 ISO + EMV: chaining: asks for a block again that came through
+    #18 ISO + EMV: chaining: not the last block again
+    #18 ISO + EMV: block numbers: number 0, the card is at 1
+== block number not toggled
+    #15 ISO + EMV: block numbers: I-block number 0, 1 is next
+== empty chained card block
+    #16 EMV: chaining: a chained block without data
+== wtx: 0, 60, too long, other value back, unpaired
+    #16 ISO + EMV: S(WTX), pairs and WTXM: WTXM 0, 1 to 59 allowed, 0 cycles
+    #18 ISO + EMV: S(WTX), pairs and WTXM: WTXM 60, 1 to 59 allowed, 31457280 cycles
+    #20 EMV: S(WTX), pairs and WTXM: WTXM 2, 1 to 59 allowed, 1048576 cycles, EMV cards 524288 at most
+    #21 ISO + EMV: S(WTX), pairs and WTXM: WTXM 3, the card asked for 2
+    #23 ISO + EMV: S(WTX), pairs and WTXM: the card's S(WTX) is not answered with one
+    #23 ISO + EMV: block numbers: I-block number 0, 1 is next
+== wtx unasked
+    #15 ISO + EMV: S(WTX), pairs and WTXM: S(WTX) without a request of the card
+    #15 ISO + EMV: S(WTX), pairs and WTXM: WTXM 1, the card asked for 0
+== late answer after wtx
+    #18 ISO + EMV: answers within the waiting time: 576020 cycles, 524288 at most
+== presence too soon, wrong number, answered with I
+    #15 ISO + EMV: presence check, R(NAK): R(NAK) number 0, the reader is at 1
+    #15 EMV: presence check, R(NAK): 8872 cycles before it, 69156 needed
+== nak too early
+    #16 ISO + EMV: waits and repeats after a timeout: 50000 cycles, 524288 needed
+== nak after broken
+    #16 ISO + EMV: CRC: wrong, a transmission or a sniffing error
+    #17 EMV: waits and repeats after a timeout: 300000 cycles after a broken answer, 135600 at most
+== not the same block again
+    #16 ISO + EMV: CRC: wrong, a transmission or a sniffing error
+== second answer
+    #17 ISO + EMV: order of activation: a second answer to the same command
+== deselect answered wrong, block after deselect
+    #15 EMV: S(DESELECT): EMV readers end with a field reset, not with it
+    #16 ISO + EMV: S(DESELECT): another answer than S(DESELECT)
+    #17 EMV: S(DESELECT): EMV readers end with a field reset, not with it
+    #19 ISO + EMV: order of activation: a block to a halted card
+== hlta in protocol
+    #15 ISO + EMV: order of activation: HLTA to a card in the block protocol, S(DESELECT) or a field reset ends it
+== r block with data, foreign cid
+    #15 EMV: block PCB coding: PCB 0B, CID or NAD used
+    #15 ISO + EMV: block PCB coding: CID 5, assigned is 0
+    #16 ISO + EMV: block PCB coding: CID 5, assigned is 0
+== noise good and too close
+    [=]      16 |       474292 |           | noise of the card (EMD), 1 bytes
+    #17 ISO + EMV: type A answers on the bit grid: 6248 cycles, not n * 128 + 20 / 84
+    [=]      19 |       499544 |           | noise of the card (EMD), 1 bytes
+    #20 EMV: quiet before the answer (EMD): 468 cycles, 1408 needed
+    #20 ISO + EMV: type A answers on the bit grid: 4392 cycles, not n * 128 + 20 / 84
+== reader reacts to noise
+    [=]      16 |       474292 |           | noise of the card (EMD), 2 bytes
+    #17 ISO + EMV: waits and repeats after a timeout: 12540 cycles, 524288 needed, it reacted to noise of the card
+== order: level 2 first
+    #3 ISO + EMV: order of activation: cascade level out of order
+== order: RATS with half a UID
+    #4 ISO + EMV: BCC of the UID: wrong BCC
+    #5 ISO + EMV: anticollision and SELECT: wrong BCC in SELECT
+    #7 ISO + EMV: order of activation: RATS before the UID is complete
+== order: block without ATTRIB
+    #3 ISO + EMV: order of activation: a block before the activation
+== B frame too long
+    #10 ISO + EMV: type B frame length, EGT: 17081 cycles for 5 bytes, 9216 to 13465
