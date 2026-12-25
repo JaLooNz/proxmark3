@@ -197,6 +197,10 @@ wire b_turn = b_cand && (b_run == b_run_len);
 wire b_again = b_step && ~b_raw && x_diff[12] && (&b_since);
 reg [2:0] b_arun = 3'd0;
 reg [5:0] b_kick = 6'd0;
+// A strong card's subcarrier starts with an edge as large as a pause's, but is back after 8 cycles
+reg [11:0] a_ref = 12'd0;           // the level before the edge
+wire signed [12:0] a_dev = $signed({1'b0, x_now}) - $signed({1'b0, a_ref});
+wire a_back = ~a_raw && rd_a_s && (a_held != `HOLD) && (a_dev < $signed({2'b00, a_last[11:1]}));
 wire a_over = (a_low == 8'd200);    // a pause is 41 cycles at most
 wire b_over = ~rd_b_s && (b_same == 11'd1600);  // 12.5 etu, SOF and EOF are 11
 
@@ -223,7 +227,7 @@ begin
     else if (x_abs > b_peak)
         b_peak <= x_abs;
 
-    if (~enable || a_over)
+    if (~enable || a_over || a_back)
         a_raw <= 1'b1;
     else if (a_turn)
         a_raw <= ~a_raw;
@@ -251,6 +255,7 @@ begin
     begin
         a_last <= x_abs;
         a_since <= 6'd0;
+        a_ref <= x_then;
     end
     else
     begin

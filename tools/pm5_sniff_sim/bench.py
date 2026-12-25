@@ -64,6 +64,9 @@ for a in (60, 400, 1500):
     add('AC coupling', f'{a}', AC=a)
 for m in (4, 8, 60):
     add('Card level', f'{m}', mod=m)
+for m in (80, 110):
+    for g in (1200, 10000):
+        add('Strong card', f'{m} G{g}', mod=m, G=g)
 for a in (0.1, 0.25):
     for g in (1500, 4000):
         add('Card approaching', f'{a} G{g}', APP=a, G=g, mod=40)
