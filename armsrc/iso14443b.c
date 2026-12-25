@@ -30,6 +30,7 @@
 #include "BigBuf.h"
 #include "cmd.h"
 #include "em_gap.h"
+#include "faultcard.h"
 #include "usb_read_ng.h"
 #include "fpga_loader.h"
 #include "commonutil.h"
@@ -735,12 +736,13 @@ static RAMFUNC int Handle14443bSampleFromReader(uint8_t bit) {
 // spinning, waiting for a well-framed command, until we get one (returns
 // true), someone presses the pushbutton on the board, the client sends a
 // command such as CMD_BREAK_LOOP, or the reader field has been gone for more
-// than 4 ms (all return false, the last one with *field_lost set).
+// than 4 ms (all return false, the last one with *field_lost set). False too
+// after timeout_ms, 0 for none.
 //
 // Assume that we're called with the SSC (to the FPGA) and ADC path set
 // correctly.
 //-----------------------------------------------------------------------------
-static bool GetIso14443bCommandFromReader(uint8_t *received, uint16_t *len, bool *field_lost) {
+static bool GetIso14443bCommandFromReader(uint8_t *received, uint16_t *len, bool *field_lost, uint32_t timeout_ms) {
     // Set FPGA mode to "simulated ISO 14443B tag", no modulation (listen
     // only, since we are receiving, not transmitting).
     // Signal field is off with the appropriate LED
@@ -755,6 +757,7 @@ static bool GetIso14443bCommandFromReader(uint8_t *received, uint16_t *len, bool
     uint32_t analog_sum = 0;
     uint8_t analog_cnt = 0;
     uint32_t nofield_since = 0;
+    uint32_t started = timeout_ms ? GetTickCount() : 0;
 
     // kept across calls, a reader that never pauses would reset it with every frame
     static uint16_t counter = 0;
@@ -768,6 +771,10 @@ static bool GetIso14443bCommandFromReader(uint8_t *received, uint16_t *len, bool
             if (data_available()) {
                 return false;
             }
+        }
+
+        if (timeout_ms && Uart.state == STATE_14B_UNSYNCD && GetTickCountDelta(started) >= timeout_ms) {
+            return false;
         }
 
         // the field is sampled without stopping the decoder, as EmGetCmd() does
@@ -972,7 +979,7 @@ static int sim14b_client_answer(uint8_t *ans, uint16_t *ans_len, uint8_t *buf, b
 
             uint16_t len = 0;
             bool field_lost = false;
-            if (GetIso14443bCommandFromReader(buf, &len, &field_lost) == false) {
+            if (GetIso14443bCommandFromReader(buf, &len, &field_lost, 0) == false) {
                 // a client answer waits for the reader's frame
                 if (field_lost || BUTTON_PRESS() || data_available() == false) {
                     return PM3_EOPABORTED;
@@ -1152,7 +1159,7 @@ void SimulateIso14443bTag(const uint8_t *pupi, uint8_t flags) {
 
         // Get reader command, the receiver watches the field while it listens
         bool field_lost = false;
-        if (GetIso14443bCommandFromReader(receivedCmd, &len, &field_lost) == false) {
+        if (GetIso14443bCommandFromReader(receivedCmd, &len, &field_lost, 0) == false) {
             if (field_lost) {
                 // the PICC lost its power, a halted one included
                 cardSTATE = SIM_POWER_OFF;
@@ -1302,6 +1309,121 @@ void SimulateIso14443bTag(const uint8_t *pupi, uint8_t flags) {
 
     // lets a client wait for the end of the simulation
     reply_ng(CMD_HF_ISO14443B_SIMULATE, res, NULL, 0);
+}
+
+// `hf 14b faultsim`, a card with one fault per activation. What it answers is up to faultcard.c
+void iso14443b_faultsim(const hf14_faultsim_t *param) {
+
+    LED_A_ON();
+    FpgaDownloadAndGo(FPGA_BITSTREAM_HF);
+    SetAdcMuxFor(ADC_MUXSEL_HIPKD);
+    FpgaSetupSsc(FPGA_MAJOR_MODE_HF_SIMULATOR);
+
+    // StartCountSspClk() syncs on ssp_frame, which the FPGA drives only in simulator mode
+    FpgaWriteConfWord(FPGA_MAJOR_MODE_HF_SIMULATOR | FPGA_HF_SIMULATOR_NO_MODULATION);
+    StartCountSspClk();
+
+    BigBuf_free_keep_EM();
+    clear_trace();
+    set_tracing(true);
+
+    const tosend_t *ts = get_tosend();
+
+    faultcard_t *card = (faultcard_t *)BigBuf_calloc(sizeof(faultcard_t));
+    uint8_t *received = BigBuf_calloc(MAX_FRAME_SIZE);
+
+    int res = PM3_SUCCESS;
+    if (card == NULL || received == NULL) {
+        res = PM3_EMALLOC;
+    } else if (faultcard_init(card, true, param) == false) {
+        res = PM3_EINVARG;
+    }
+
+    // the ATQBs, coded: TR0 is too short for it
+    uint8_t *fixed[FC_FIX_COUNT] = { NULL };
+    uint16_t fixed_len[FC_FIX_COUNT] = { 0 };
+    uint8_t plain[32];
+    for (uint8_t i = FC_FIX_ATQB; res == PM3_SUCCESS && i < FC_FIX_COUNT; i++) {
+        CodeIso14443bAsTag(plain, faultcard_fixed(i, plain));
+        fixed_len[i] = ts->max;
+        fixed[i] = BigBuf_malloc(ts->max);
+        if (fixed[i] == NULL) {
+            res = PM3_EMALLOC;
+        } else {
+            memcpy(fixed[i], ts->buf, ts->max);
+        }
+    }
+
+    if (res != PM3_SUCCESS) {
+        reply_ng(CMD_HF_ISO14443B_FAULTSIM, res, NULL, 0);
+        switch_off();
+        BigBuf_free_keep_EM();
+        return;
+    }
+
+    // built now, not while a reader waits
+    init_table(CRC_14443_B);
+
+    uint16_t len = 0;
+    uint32_t cmd_end = 0;
+    bool have_frame = false;
+
+    for (;;) {
+        WDT_HIT();
+
+        bool field_lost = false;
+        if (have_frame == false) {
+            if (GetIso14443bCommandFromReader(received, &len, &field_lost, 0) == false) {
+                if (field_lost) {
+                    faultcard_field_lost(card);
+                    continue;
+                }
+                break;
+            }
+            cmd_end = sim14b_log_reader(received, len);
+        }
+        have_frame = false;
+
+        faultcard_receive(card, received, len, 8);
+
+        if (card->tx_fixed != FC_FIX_NONE) {
+            sim14b_send(fixed[card->tx_fixed], fixed_len[card->tx_fixed], plain, faultcard_fixed(card->tx_fixed, plain), cmd_end);
+            LED_C_INV();
+            continue;
+        }
+
+        if (card->tx_len == 0) {
+            continue;
+        }
+
+        if (card->tx_delay_ms) {
+            uint32_t started = GetTickCount();
+            uint16_t next_len = 0;
+            if (GetIso14443bCommandFromReader(received, &next_len, &field_lost, card->tx_delay_ms)) {
+                // no answer anymore, the reader did not wait for it
+                len = next_len;
+                cmd_end = sim14b_log_reader(received, len);
+                have_frame = true;
+                continue;
+            }
+            if (field_lost) {
+                faultcard_field_lost(card);
+                continue;
+            }
+            if (GetTickCountDelta(started) < card->tx_delay_ms) {
+                break;
+            }
+        }
+
+        CodeIso14443bAsTag(card->tx, card->tx_len);
+        sim14b_send(ts->buf, ts->max, card->tx, card->tx_len, cmd_end);
+        LED_C_INV();
+    }
+
+    faultcard_end(card);
+    reply_ng(CMD_HF_ISO14443B_FAULTSIM, PM3_SUCCESS, (uint8_t *)&card->result, sizeof(card->result));
+    switch_off();
+    BigBuf_free_keep_EM();
 }
 
 //=============================================================================

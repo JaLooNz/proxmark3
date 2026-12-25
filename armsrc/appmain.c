@@ -2617,6 +2617,16 @@ static void PacketReceived(PacketCommandNG *packet) {
             SimulateIso14443bTag(packet->data.asBytes, flags);
             break;
         }
+        case CMD_HF_ISO14443B_FAULTSIM: {
+            if (packet->length < sizeof(hf14_faultsim_t)) {
+                reply_ng(CMD_HF_ISO14443B_FAULTSIM, PM3_EINVARG, NULL, 0);
+                break;
+            }
+            hf14_faultsim_t param;
+            memcpy(&param, packet->data.asBytes, sizeof(param));
+            iso14443b_faultsim(&param);
+            break;
+        }
         case CMD_HF_ISO14443B_SIM_APDU:
         case CMD_HF_ISO14443B_SIM_APDU_PART: {
             // late answer after the sim ended
@@ -2849,6 +2859,17 @@ static void PacketReceived(PacketCommandNG *packet) {
             // older clients only send the flag byte
             uint8_t mode = (packet->length >= sizeof(hf14a_antifuzz_t)) ? payload->mode : ANTIFUZZ_MODE_CASCADE;
             iso14443a_antifuzz(payload->flag, mode);
+            break;
+        }
+        case CMD_HF_ISO14443A_FAULTSIM: {
+            if (packet->length < sizeof(hf14_faultsim_t)) {
+                reply_ng(CMD_HF_ISO14443A_FAULTSIM, PM3_EINVARG, NULL, 0);
+                break;
+            }
+            // copied, the simulation takes the buffers
+            hf14_faultsim_t param;
+            memcpy(&param, packet->data.asBytes, sizeof(param));
+            iso14443a_faultsim(&param);
             break;
         }
         // EPA related

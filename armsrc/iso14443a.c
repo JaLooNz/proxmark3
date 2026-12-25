@@ -26,6 +26,7 @@
 #include "usb_read_ng.h"
 #include "appmain.h"
 #include "em_gap.h"
+#include "faultcard.h"
 #include "BigBuf.h"
 #include "fpga_loader.h"
 #include "ticks_apis.h"
@@ -4820,6 +4821,152 @@ void iso14443a_antifuzz(uint32_t flags, uint8_t mode) {
     }
 
     reply_ng(CMD_HF_ISO14443A_ANTIFUZZ, PM3_SUCCESS, NULL, 0);
+    switch_off();
+    BigBuf_free_keep_EM();
+}
+
+// As CodeIso14443aAsTagPar(), for frames that are longer than ToSend and parity_array
+static uint16_t faultsim_code(uint8_t *mod, const uint8_t *data, uint16_t len) {
+    uint16_t n = 0;
+    mod[n++] = 0x08;    // correction bit
+    mod[n++] = SEC_D;
+    for (uint16_t i = 0; i < len; i++) {
+        uint8_t b = data[i];
+        for (uint8_t j = 0; j < 8; j++) {
+            mod[n++] = (b & 1) ? SEC_D : SEC_E;
+            b >>= 1;
+        }
+        mod[n++] = oddparity8(data[i]) ? SEC_D : SEC_E;
+    }
+    LastProxToAirDuration = 8 * (n - 1) - ((mod[n - 1] == SEC_D) ? 4 : 0);
+    mod[n++] = SEC_F;
+    return n;
+}
+
+// `hf 14a faultsim`, a card with one fault per activation. What it answers is up to faultcard.c
+void iso14443a_faultsim(const hf14_faultsim_t *param) {
+
+    iso14443a_setup(FPGA_HF_ISO14443A_TAGSIM_LISTEN);
+
+    BigBuf_free_keep_EM();
+    clear_trace();
+    set_tracing(true);
+
+    faultcard_t *card = (faultcard_t *)BigBuf_calloc(sizeof(faultcard_t));
+    uint8_t *received = BigBuf_calloc(MAX_FRAME_SIZE);
+    uint8_t *received_par = BigBuf_calloc(MAX_PARITY_SIZE);
+    // while a late answer waits, what the reader sends in the meantime
+    uint8_t *next = BigBuf_calloc(MAX_FRAME_SIZE);
+    uint8_t *next_par = BigBuf_calloc(MAX_PARITY_SIZE);
+    uint8_t *mod = BigBuf_calloc(3 + (9 * FAULTCARD_TX_MAX));
+    uint8_t *par = BigBuf_calloc((FAULTCARD_TX_MAX / 8) + 1);
+    tag_response_info_t *fixed = (tag_response_info_t *)BigBuf_calloc(FC_FIX_A_COUNT * sizeof(tag_response_info_t));
+    uint8_t *fixed_data = BigBuf_calloc(FC_FIX_A_COUNT * 16);
+    size_t fixed_size = FC_FIX_A_COUNT * (3 + (9 * 9));
+    uint8_t *fixed_mod = BigBuf_calloc(fixed_size);
+
+    int res = PM3_SUCCESS;
+    if (card == NULL || received == NULL || received_par == NULL || next == NULL || next_par == NULL ||
+            mod == NULL || par == NULL || fixed == NULL || fixed_data == NULL || fixed_mod == NULL) {
+        res = PM3_EMALLOC;
+    } else if (faultcard_init(card, false, param) == false) {
+        res = PM3_EINVARG;
+    }
+
+    for (uint8_t i = 0; res == PM3_SUCCESS && i < FC_FIX_A_COUNT; i++) {
+        fixed[i].response = fixed_data + (i * 16);
+        fixed[i].response_n = faultcard_fixed(i, fixed[i].response);
+        if (prepare_allocated_tag_modulation(&fixed[i], &fixed_mod, &fixed_size) == false) {
+            res = PM3_EMALLOC;
+        }
+    }
+
+    if (res != PM3_SUCCESS) {
+        reply_ng(CMD_HF_ISO14443A_FAULTSIM, res, NULL, 0);
+        switch_off();
+        BigBuf_free_keep_EM();
+        return;
+    }
+
+    // built now, not while a reader waits
+    init_table(CRC_14443_A);
+
+    LED_A_ON();
+
+    bool have_frame = false;
+    for (;;) {
+        WDT_HIT();
+
+        uint16_t len = Uart.len;
+        if (have_frame == false) {
+            int got = EmGetCmd(received, MAX_FRAME_SIZE, &len, received_par);
+            if (got == 1) {
+                break;
+            }
+            if (got == 2) {
+                faultcard_field_lost(card);
+                continue;
+            }
+        }
+        have_frame = false;
+
+        faultcard_receive(card, received, len, Uart.bitCount);
+
+        if (card->tx_fixed != FC_FIX_NONE) {
+            EmSendPrecompiledCmd(&fixed[card->tx_fixed]);
+            LED_D_INV();
+            continue;
+        }
+
+        if (card->tx_len == 0) {
+            iso14a_sim_trace_rx(received);
+            continue;
+        }
+
+        if (card->tx_delay_ms) {
+            // the decoder starts anew for the wait, the answer needs its end of this frame
+            tUart14a asked = Uart;
+            uint16_t next_len = 0;
+            int got = EmGetCmdTimeout(next, MAX_FRAME_SIZE, &next_len, next_par, card->tx_delay_ms);
+            if (got != 3) {
+                // no answer anymore, the reader did not wait for it
+                LogTrace(asked.output, asked.len, asked.startTime * 16 - DELAY_AIR2ARM_AS_TAG,
+                         asked.endTime * 16 - DELAY_AIR2ARM_AS_TAG, asked.parity, true);
+                if (got == 1) {
+                    break;
+                }
+                if (got == 2) {
+                    faultcard_field_lost(card);
+                    continue;
+                }
+                memcpy(received, next, next_len);
+                memcpy(received_par, next_par, MAX_PARITY_SIZE);
+                Uart.output = received;
+                Uart.parity = received_par;
+                have_frame = true;
+                continue;
+            }
+            Uart = asked;
+        }
+
+        uint16_t n = faultsim_code(mod, card->tx, card->tx_len);
+        EmSendCmd14443aRaw(mod, n);
+        GetParity(card->tx, card->tx_len, par);
+        EmLogTrace(Uart.output,
+                   Uart.len,
+                   Uart.startTime * 16 - DELAY_AIR2ARM_AS_TAG,
+                   Uart.endTime * 16 - DELAY_AIR2ARM_AS_TAG,
+                   Uart.parity,
+                   card->tx,
+                   card->tx_len,
+                   LastTimeProxToAirStart * 16 + DELAY_ARM2AIR_AS_TAG,
+                   (LastTimeProxToAirStart + LastProxToAirDuration) * 16 + DELAY_ARM2AIR_AS_TAG,
+                   par);
+        LED_D_INV();
+    }
+
+    faultcard_end(card);
+    reply_ng(CMD_HF_ISO14443A_FAULTSIM, PM3_SUCCESS, (uint8_t *)&card->result, sizeof(card->result));
     switch_off();
     BigBuf_free_keep_EM();
 }

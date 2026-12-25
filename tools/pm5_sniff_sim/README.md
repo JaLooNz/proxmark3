@@ -41,6 +41,7 @@ Instead of rates the plan can name a scenario, run it with `testbench 1181`:
 | `collide` | two to five cards at once, type A and B |
 | `felica` | polling, services, read, write, system code |
 | `exceptions` | malformed, too long and out of sequence frames of the reader |
+| `pcd_exceptions` | the same of the card, and a reader that refuses them. With `PCDX=1` one that goes on as if they were good. One answer comes after the waiting time |
 
 `sim.field` tells when the field of the reader went on or off, as `sample:on:level`.
 
