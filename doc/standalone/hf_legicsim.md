@@ -44,7 +44,7 @@ stateDiagram-v2
 
     LoadSlot1 --> Simulate : Dump loaded
     Simulate --> WriteBack : Simulation stopped
-    WriteBack --> LoadSlot2 : Short press\nSave changes, next slot
+    WriteBack --> LoadSlot2 : Short press<br/>Save changes, next slot
 
     LoadSlot2 --> Simulate : Dump loaded
     

@@ -53,16 +53,16 @@ Slot data persists across reboots via the RDV4's SPI flash memory.
 stateDiagram-v2
     [*] --> READ : Startup (load slots from flash)
 
-    READ --> SIM : Card read successfully\n(auto-transition)
+    READ --> SIM : Card read successfully<br/>(auto-transition)
     READ --> SIM : Single click
     SIM --> WRITE : Single click
     WRITE --> BRUTE : Single click
-    BRUTE --> READ : Single click\nor brute complete
+    BRUTE --> READ : Single click<br/>or brute complete
 
     READ --> READ : Hold (switch slot)
     SIM --> SIM : Hold (switch slot)
     WRITE --> WRITE : Hold (switch slot)
-    BRUTE --> BRUTE : Hold (change speed)\nDouble-click (save position)
+    BRUTE --> BRUTE : Hold (change speed)<br/>Double-click (save position)
 
     READ --> [*] : USB data received
     SIM --> [*] : USB data received

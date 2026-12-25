@@ -47,17 +47,17 @@ This is a sophisticated attack that requires precise timing and makes protected 
 
 ```mermaid
 stateDiagram-v2
-    [*] --> LOOK_FOR_CARD : Startup\nLED_A
+    [*] --> LOOK_FOR_CARD : Startup<br/>LED_A
 
-    LOOK_FOR_CARD --> SNIFF_AUTH : ULC/ULAES found\nLED_B → LED_C
+    LOOK_FOR_CARD --> SNIFF_AUTH : ULC/ULAES found<br/>LED_B → LED_C
     LOOK_FOR_CARD --> LOOK_FOR_CARD : No compatible card
 
     SNIFF_AUTH --> WAIT_BUTTON : Auth detected
-    WAIT_BUTTON --> WAIT_RELEASE : Button pressed\n(ready to write)
+    WAIT_BUTTON --> WAIT_RELEASE : Button pressed<br/>(ready to write)
     WAIT_RELEASE --> WRITE_AUTH0 : Button released
 
-    WRITE_AUTH0 --> EXIT_SUCCESS : AUTH0 rewritten\nLED_D solid
-    WRITE_AUTH0 --> EXIT_FAIL : Write failed\nLED_D blink
+    WRITE_AUTH0 --> EXIT_SUCCESS : AUTH0 rewritten<br/>LED_D solid
+    WRITE_AUTH0 --> EXIT_FAIL : Write failed<br/>LED_D blink
 
     EXIT_SUCCESS --> [*]
     EXIT_FAIL --> [*]

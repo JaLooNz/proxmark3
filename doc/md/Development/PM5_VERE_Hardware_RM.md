@@ -142,7 +142,7 @@ flowchart TD
     B -->|USB inserted| C
     B -->|DBG_PWR_ON high| C
     C --> D[Host MCU starts]
-    D --> E{MCU pulls POWER_ON_IO PB0\nhigh in time?}
+    D --> E{MCU pulls POWER_ON_IO PB0<br/>high in time?}
     E -->|Yes| F[Maintain system power<br/>enter normal operation]
     E -->|No| G[Power down after trigger source released]
     F --> H([System stays on])

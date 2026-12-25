@@ -41,10 +41,10 @@ Many MIFARE Ultralight deployments use password authentication (PWD_AUTH) to pro
 stateDiagram-v2
     [*] --> Sniffing : Startup
 
-    Sniffing --> Sniffing : Parse frames\nExtract auth attempts
+    Sniffing --> Sniffing : Parse frames<br/>Extract auth attempts
     Sniffing --> SaveAuth : Button press
 
-    SaveAuth --> [*] : Saved to hf_bog.log\n(up to 64 auth attempts)
+    SaveAuth --> [*] : Saved to hf_bog.log<br/>(up to 64 auth attempts)
 ```
 
 ## Flash Storage

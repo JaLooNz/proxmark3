@@ -56,17 +56,17 @@ The firmware uses `lf_hid_watch()` for reading, `CmdHIDsimTAGEx()` for simulatio
 stateDiagram-v2
     [*] --> Read_Bank0 : Power on / Standalone start
     
-    Read_Bank0 --> Sim_Bank0 : Button hold\n(card captured)
-    Read_Bank0 --> Read_Bank0 : Button hold\n(no card / zeros)
+    Read_Bank0 --> Sim_Bank0 : Button hold<br/>(card captured)
+    Read_Bank0 --> Read_Bank0 : Button hold<br/>(no card / zeros)
     
     Sim_Bank0 --> Clone_Bank0 : Button hold
-    Clone_Bank0 --> Read_Bank1 : Button hold\n(switch to bank 1)
+    Clone_Bank0 --> Read_Bank1 : Button hold<br/>(switch to bank 1)
     
-    Read_Bank1 --> Sim_Bank1 : Button hold\n(card captured)
-    Read_Bank1 --> Read_Bank1 : Button hold\n(no card / zeros)
+    Read_Bank1 --> Sim_Bank1 : Button hold<br/>(card captured)
+    Read_Bank1 --> Read_Bank1 : Button hold<br/>(no card / zeros)
     
     Sim_Bank1 --> Clone_Bank1 : Button hold
-    Clone_Bank1 --> Read_Bank0 : Button hold\n(cycle back to bank 0)
+    Clone_Bank1 --> Read_Bank0 : Button hold<br/>(cycle back to bank 0)
     
     Read_Bank0 --> [*] : USB data received
     Read_Bank1 --> [*] : USB data received
