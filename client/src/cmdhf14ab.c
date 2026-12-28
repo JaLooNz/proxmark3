@@ -95,7 +95,8 @@ int hf_14ab_sniff(const char *Cmd, bool felica, const char *group) {
             resp.status = PM3_EIO;
             break;
         }
-        if (WaitForResponseTimeoutW(CMD_HF_ISO14443AB_SNIFF, &resp, more ? 0 : (live ? 50 : 500), false)) {
+        // live frames can come without a pause: they must not put off the lines and Enter
+        if (WaitForResponseTimeoutNoExtend(CMD_HF_ISO14443AB_SNIFF, &resp, more ? 0 : (live ? 50 : 500))) {
             break;
         }
         const int res = live ? sniff_live_print(&s) : 0;
