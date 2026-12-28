@@ -2486,28 +2486,9 @@ void annotateIso14443b(char *exp, size_t size, uint8_t *cmd, uint16_t cmdsize, b
                 break;
             }
 
-            switch (cmd[2] & 0x07) {
-                case 0:
-                    snprintf(exp, size, "1 slot ");
-                    break;
-                case 1:
-                    snprintf(exp, size, "2 slots ");
-                    break;
-                case 2:
-                    snprintf(exp, size, "4 slots ");
-                    break;
-                case 3:
-                    snprintf(exp, size, "8 slots ");
-                    break;
-                default:
-                    snprintf(exp, size, "16 slots ");
-                    break;
-            }
-            size_t n = strlen(exp);
-            if ((cmd[2] & 0x8))
-                snprintf(exp + n, size - n, "WUPB");
-            else
-                snprintf(exp + n, size - n, "REQB");
+            // the number of slots is 2^N, 5 - 7 are RFU
+            uint8_t slots = 1 << MIN(cmd[2] & 0x07, 4);
+            snprintf(exp, size, "%s (%u slot%s)", (cmd[2] & 0x08) ? "WUPB" : "REQB", slots, (slots == 1) ? "" : "s");
             break;
         }
         case ISO14443B_ATTRIB:

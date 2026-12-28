@@ -500,7 +500,7 @@ while true; do
       if ! CheckExecute "trace list 7816 getresp"   "$CLIENTBIN -c 'trace load -f traces/smart_7816.trace; trace list -1 -t 7816;'" "A0  C0  00  00  22 .*GET RESPONSE"; then break; fi
       if ! CheckExecute "trace list 7816 T=1 block" "$CLIENTBIN -c 'trace load -f traces/smart_7816.trace; trace list -1 -t 7816;'" "I-block N\(S\)=0"; then break; fi
       if ! CheckExecute "trace list 14a five byte answer" "$CLIENTBIN -c 'trace load -f traces/hf_visa_apple_ecp.trace; trace list -1 -t 14a;'" "Tag [|]03  69  86  03  19 +[|]  ok"; then break; fi
-      if ! CheckExecute "trace list 14b slots"         "$CLIENTBIN -c 'trace load -f traces/hf_14b_reader.trace; trace list -1 -t 14b;'" "05  00  08  39  73 +[|]  ok [|] 1 slot WUPB"; then break; fi
+      if ! CheckExecute "trace list 14b slots"         "$CLIENTBIN -c 'trace load -f traces/hf_14b_reader.trace; trace list -1 -t 14b;'" "05  00  08  39  73 +[|]  ok [|] WUPB \(1 slot\)"; then break; fi
       if ! CheckExecute "trace list 14b xerox wup2"    "$CLIENTBIN -c 'trace load -f traces/hf_14b_xerox_info.trace; trace list -1 -t 14b;'" "5D  37  21  71  71 +[|]  ok [|] XEROX WUP2"; then break; fi
       if ! CheckExecute "trace list 14b slot nack"     "$CLIENTBIN -c 'trace load -f traces/hf_14b_xerox_info.trace; trace list -1 -t 14b;'" "Rdr [|]A7 +[|] +[|] Slot 3 NACK"; then break; fi
       if ! CheckExecute "trace list seos pps crc"      "$CLIENTBIN -c 'trace load -f traces/hf_seos_sniff_fc54_cn64001.trace; trace list -1 -t seos;'" "D0  11  00  52  A6 +[|]  ok [|] PPS"; then break; fi
