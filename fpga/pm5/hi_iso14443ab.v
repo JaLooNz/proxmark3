@@ -129,7 +129,7 @@ always @(posedge clk)
 // or a card, make small ones), and the new level has to hold for a while.
 // A detuned antenna rings after an edge: within RING cycles of one, the next has to be three
 // quarters of its size.
-//   type A: pauses of 100%, the largest edge fades within some ms
+//   type A: pauses of 100%, the largest edge fades within some 100 ms
 //   type B: 10% modulation, the largest edge is forgotten when the line is quiet, a type A
 //           reader frame just before would hide it
 ////////////////////////////////////////////////////////////////////////////////
@@ -162,7 +162,7 @@ reg [7:0] a_low = 8'd0;             // no modulation is that long, the field cha
 reg a_rail = 1'b0, a_cap = 1'b0;
 reg [10:0] b_same = 11'd0;          // cycles since the type B line changed
 reg [11:0] a_peak = 12'd0, b_peak = 12'd0;
-reg [12:0] a_fade = 13'd0;
+reg [18:0] a_fade = 19'd0;         // slow: a card may take tens of ms to answer
 reg [10:0] b_idle = 11'd0;          // cycles since the last step, longer than a SOF: the way back from a rail is no edge
 reg rd_a_s = 1'b1, rd_b_s = 1'b1, rd_b_prev = 1'b1;
 // The phase flips of a type B card make edges as well, the slicer would hand out its answer as the
@@ -183,7 +183,8 @@ reg [5:0] a_since = 6'd63;
 reg [6:0] b_since = 7'd127;
 wire [11:0] a_ring = {1'b0, a_last[11:1]} + {2'b00, a_last[11:2]};
 wire [11:0] b_ring = {1'b0, b_last[11:1]} + {2'b00, b_last[11:2]};
-wire a_step = (x_abs > `A_STEP) && (x_abs > {2'b00, a_peak[11:2]});
+// A reader whose pauses go to the rail: a strong card's subcarrier is more than a quarter of them, but stays off it
+wire a_step = (x_abs > `A_STEP) && (x_abs > {2'b00, a_peak[11:2]}) && (~a_raw || ~(&a_peak[11:10]) || (&x_now[11:5]));
 wire b_step = (x_abs > `B_STEP) && (x_abs > {2'b00, b_peak[11:2]});
 // and it has to last, a glitch of one sample is in four sums
 reg [2:0] a_run = 3'd0, b_run = 3'd0;
