@@ -29,6 +29,7 @@ $(BUILD):
 
 # a quick one, `./bench.py` runs everything
 check: all
+	python3 test_scenarios.py
 	python3 bench.py -s 1
 
 clean:

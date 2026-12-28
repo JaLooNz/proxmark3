@@ -105,6 +105,8 @@ static void pm5_reload_flash_image(void) {
         gowin_jtag_deinit();
         FpgaCmdPortLost();
     }
+    // the image starts in mode 0, a reader with its field on
+    FpgaWriteConfWord(FPGA_MAJOR_MODE_OFF);
     if (ok == false && g_dbglevel >= DBG_ERROR) {
         DbpString(_RED_("FPGA: image reload from the FPGA's flash not confirmed, power cycle the device"));
     }
