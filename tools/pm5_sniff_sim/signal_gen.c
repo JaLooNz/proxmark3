@@ -27,6 +27,7 @@
 // Files, in the current directory:
 //   adc.hex     a sample per carrier cycle, 10 bit, low for a strong field
 //   expect.txt  the frames in it: type, R reader or C card, bytes
+//   other.txt   frames in it of other protocols, a decoder may leave them out, the same format
 //   truth.txt   start and end of each, in samples
 //
 // From the environment:
@@ -1409,23 +1410,26 @@ static void scenario_polling(void) {
     poll_step('A');
 }
 // A round of a PC/SC reader without a card, as measured, start times in ms from the field on. It asks for ISO/IEC 14443 A and B, FeliCa,
-// and two of its own framings of type B, those are in the signal but not in expect.txt
+// and with the framing of type B for two others, those go to other.txt
 static void at_ms(double start, double t) {
     now = start + t * MS;
 }
 static void scenario_pcsc(void) {
     keep_times = 0;
     const double t = now;
-    unheard = 1;
+    FILE* other = fopen("other.txt", "w");
     for (int i = 0; i < 2; i++) {
         at_ms(t, i ? 34.9 : 17.3);
-        reader_b(BYTES(0x01, 0x0B, 0x3F, 0x80), 1);     // APGEN, Innovatron
+        reader_b(BYTES(0x01, 0x0B, 0x3F, 0x80), 0);     // APGEN, Innovatron
+        const uint16_t c = crc_b(BYTES(0x01, 0x0B, 0x3F, 0x80));
+        fprintf(other, "B R 01 0B 3F 80 %02X %02X\n", c & 0xFF, c >> 8);
     }
     at_ms(t, 52.6);
     reader_b_raw(BYTES(0x0A));                          // ACTALL and IDENTIFY, PicoPass
     at_ms(t, 56.4);
     reader_b_raw(BYTES(0x0C));
-    unheard = 0;
+    fprintf(other, "B R 0A\nB R 0C\n");
+    fclose(other);
     at_ms(t, 67.0);
     field_off(5.1 * MS);
     static const struct {

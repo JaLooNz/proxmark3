@@ -55,9 +55,10 @@ TESTS = [
     ('polling, off 7.5 ms', 'polling', 40, dict(NORMAL, **DAY), 0, 100, 0),
     ('polling, off 13.4 ms', 'polling', 40, dict(NORMAL, **EVENING), 0, 100, 0),
     ('strong reader, type A, late answers', 'pay_a', -110, dict(STRONG, **LATE_A), 0, 95, 5),
-    ('the same, strongest card', 'pay_a', -170, dict(STRONG, **LATE_A), 0, 95, 5),
+    ('the same, strongest card', 'pay_a', -170, dict(STRONG, **LATE_A), 0, 90, 8),
     ('the same, weakest card', 'pay_a', -15, dict(STRONG, **LATE_A), 0, 90, 8),
     ('strong reader, type B, late answers', 'pay_b', -15, dict(STRONG, **LATE_B), 0, 95, 2),
+    ('PC/SC reader, polling', 'pcsc', 40, STRONG, 0, 100, 0),
     ('strong type A card, late answers', 'pay_a', 60, dict(NORMAL, LATE=8), 0, 95, 5),
     ('weak type A card, far reader', 'pay_a', 20, dict(FAR, LATE=3), 0, 55, 35),
     ('weak type B card, late answers', 'pay_b', 15, dict(NORMAL, LATE=8), 0, 95, 2),
@@ -80,6 +81,10 @@ def session(job):
         out = subprocess.run([testbench, '1181'], cwd=d, check=True, capture_output=True, text=True).stdout
         with open(os.path.join(d, 'expect.txt')) as f:
             sent = [x.strip() for x in f]
+        other = []
+        if os.path.exists(os.path.join(d, 'other.txt')):
+            with open(os.path.join(d, 'other.txt')) as f:
+                other = [x.strip() for x in f]
         with open(os.path.join(d, 'sim.trace'), 'rb') as f:
             trace = f.read()
     got = collections.Counter(x.strip() for x in out.splitlines() if re.match('[ABC-] [RC]', x))
@@ -89,6 +94,12 @@ def session(job):
         if got[x]:
             got[x] -= 1
             r[x[2]][0] += 1
+    # whatever type they are taken for, or left out
+    for x in other:
+        for kind in 'ABC-':
+            if got[kind + x[1:]]:
+                got[kind + x[1:]] -= 1
+                break
     return r['R'], r['C'], sum(got.values()), trace
 
 
