@@ -226,6 +226,12 @@ static int stress(void) {
                 now_us += 3;
             }
         }
+        // a host that takes nothing is gone, one that is slow is not
+        while (speed < 0 && now_us < 13000000) {
+            SniffLivePump();
+            now_us += 100;
+        }
+        const bool gone_ok = SniffLiveHostGone() == (speed < 0);
         SniffLiveStop();
         uint32_t p = 0, q = 0, seq = 0, lost = 0;
         uint8_t* got = malloc(1 << 25);
@@ -257,7 +263,7 @@ static int stress(void) {
             p += tot;
             np++;
         }
-        bool ok = speed < 0 || (p == wn && q == rn && !memcmp(got, ref, q) && lost == lost_true && more_got == more_all);
+        bool ok = gone_ok && (speed < 0 || (p == wn && q == rn && !memcmp(got, ref, q) && lost == lost_true && more_got == more_all));
         if (!ok) {
             bad++;
             printf("t%d speed%d rate%d q%u rn%u lost %u/%u p%u wn%u\n", t, speed, rate, q, rn, lost, lost_true, p, wn);
