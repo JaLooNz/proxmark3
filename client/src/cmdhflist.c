@@ -67,6 +67,9 @@ static bool gs_14a4_last_sw = false;
 // last Type A timeslot reader command, names the tag answer to it
 static uint8_t gs_14a_ts_cmd = 0;
 
+// slots of the last REQB / WUPB, 0 once another command came
+static uint8_t gs_14b_slots = 0;
+
 bool annotateIso14443aLastHasSW(void) {
     return gs_14a4_last_sw;
 }
@@ -2440,6 +2443,16 @@ void annotateIso14443b(char *exp, size_t size, uint8_t *cmd, uint16_t cmdsize, b
         return;
     }
 
+    // Slot-MARKER, APn = n5 for slot n + 1. CTS READ and MULTIREAD use some of these codes, so only in the slots of a REQB
+    uint8_t apn = cmd[0] >> 4;
+    if (cmdsize == 3 && (cmd[0] & 0x0F) == 0x05 && apn && apn < gs_14b_slots && check_crc(CRC_14443_B, cmd, cmdsize)) {
+        snprintf(exp, size, "SLOT-MARKER (slot %u)", apn + 1);
+        return;
+    }
+    if (cmd[0] != ISO14443B_HALT) {
+        gs_14b_slots = 0;
+    }
+
     if (annotateAskCts(exp, size, cmd, cmdsize)) {
         return;
     }
@@ -2489,6 +2502,7 @@ void annotateIso14443b(char *exp, size_t size, uint8_t *cmd, uint16_t cmdsize, b
             // the number of slots is 2^N, 5 - 7 are RFU
             uint8_t slots = 1 << MIN(cmd[2] & 0x07, 4);
             snprintf(exp, size, "%s (%u slot%s)", (cmd[2] & 0x08) ? "WUPB" : "REQB", slots, (slots == 1) ? "" : "s");
+            gs_14b_slots = slots;
             break;
         }
         case ISO14443B_ATTRIB:
