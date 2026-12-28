@@ -40,6 +40,9 @@
 //          type B (0.05), FeliCa (0.2)
 //   EM     noise of the card before its answer (EMD): 1 two bits, 2 two bytes, 3 random pieces, 4 one
 //          long piece. EG its distance to the answer (1280)
+//   LATE   ms, how late the card answers in the plans pay_a and pay_b: from a quarter of it on (8)
+//   POLL, OFF, SILENT  ms, of the plan polling: from one polling command to the next (10.5), the field is off (7.5) once a
+//          round, and nothing is sent with the field on (40)
 //   NORATE 1: the card does not answer when higher rates are asked for, both stay at 106 kbit/s
 //
 // The random numbers are those of the C library: the same seed gives the same signal with glibc.
@@ -100,9 +103,13 @@ static void reader_waits(int poll) {
         now = t;
     }
 }
+static int unheard = 0;        // a frame that does not get through to its end, nobody has to decode it
 static void note(const char* w, const uint8_t* d, int n) {
     last_end = frame_end;
     last_card = w[2] == 'C';
+    if (unheard) {
+        return;
+    }
     if (!truth) {
         truth = fopen("truth.txt", "w");
     }
@@ -229,6 +236,10 @@ static void card_noise(int b) {
     }
     now += noise_gap;
 }
+static double late = 0;        // ms, the card thinks for up to this
+static double thinks(void) {
+    return late > 0 ? uniform(late / 4, late) * 13560 : 0;
+}
 static void card_a(const uint8_t* d, int n, int crc) {
     uint8_t f[300];
     memcpy(f, d, n);
@@ -237,7 +248,7 @@ static void card_a(const uint8_t* d, int n, int crc) {
         f[n++] = c;
         f[n++] = c >> 8;
     }
-    now = pause_end + 1172 + 64 * last_bit;
+    now = pause_end + 1172 + 64 * last_bit + 128 * floor(thinks() / 128);
     if (noise_kind && crc) {
         double t0 = now;
         card_noise(0);
@@ -313,7 +324,7 @@ static void card_b_at(const uint8_t* d, int n, double T, int tr) {
         now += 300;
         card_noise(1);
     } else {
-        now += PICK(1100, 1008, 3000);
+        now += PICK(1100, 1008, 3000) + thinks();
     }
     phase = now;
     double x = PICK(tr, 1264, 3216);
@@ -1267,6 +1278,143 @@ static void scenario_collide(void) {
     collision_eatqb(1);          // two extended ATQBs colliding
 }
 
+#define MS 13560.
+// An answer of made-up bytes, as long as a record with a certificate. n: with the block header, without the CRC
+static int record(uint8_t* f, int n) {
+    int k = 0;
+    f[k++] = 0x70;
+    f[k++] = 0x81;
+    f[k++] = n - 6;
+    f[k++] = 0xC1;                  // a tag of the issuer's own
+    f[k++] = 0x81;
+    f[k++] = n - 9;
+    for (int i = 0; k < n - 3; i++) {
+        f[k++] = i * 37 + 11;
+    }
+    f[k++] = 0x90;
+    f[k++] = 0x00;
+    return k;
+}
+// A payment with a type A card that takes its time: long records, and S(WTX) before the cryptogram
+static void scenario_pay_a(void) {
+    uint8_t rec[260];
+    activate_a(7, 1, 1);
+    late = env("LATE", 8);
+    now += 12000;
+    apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
+    apdu_x(AID_C, sizeof(AID_C), AID_R, sizeof(AID_R));
+    apdu_x(GPO_C, sizeof(GPO_C), GPO_R, sizeof(GPO_R));
+    apdu_x(RR1_C, sizeof(RR1_C), rec, record(rec, 197));     // 199 bytes with the CRC
+    apdu_x(RR2_C, sizeof(RR2_C), rec, record(rec, 254));     // 256
+    apdu_x(RR3_C, sizeof(RR3_C), RR3_R, sizeof(RR3_R));
+    uint8_t wtx[2] = {0xF2, 0x01};
+    scratch[0] = 0x02 | (bn & 1);
+    memcpy(scratch + 1, GAC_C, sizeof(GAC_C));
+    reader_a(scratch, sizeof(GAC_C) + 1, 1, 0, 1);
+    for (int i = 0; i < 5; i++) {
+        card_a(wtx, 2, 1);
+        reader_a(wtx, 2, 1, 0, 1);
+    }
+    scratch[0] = 0x02 | (bn++ & 1);
+    memcpy(scratch + 1, GAC_R, sizeof(GAC_R));
+    card_a(scratch, sizeof(GAC_R) + 1, 1);
+    gap();
+    late = 0;
+}
+// The same with a type B card, 11 commands
+static void apdu_b(const uint8_t* c, int cn, const uint8_t* r, int rn) {
+    scratch[0] = 0x02 | (bn & 1);
+    memcpy(scratch + 1, c, cn);
+    reader_b(scratch, cn + 1, 1);
+    scratch[0] = 0x02 | (bn++ & 1);
+    memcpy(scratch + 1, r, rn);
+    card_b(scratch, rn + 1);
+    gap();
+}
+static void scenario_pay_b(void) {
+    uint8_t rec[260];
+    reader_b(BYTES(0x05, 0, 8), 1);
+    card_b(BYTES(0x50, 0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, 0x00, 0x81, 0x81));
+    gap();
+    reader_b(BYTES(0x1D, 0x11, 0x22, 0x33, 0x44, 0, 8, 1, 0), 1);
+    card_b(BYTES(0x00));
+    gap();
+    late = env("LATE", 8);
+    bn = 0;
+    apdu_b(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
+    apdu_b(AID_C, sizeof(AID_C), AID_R, sizeof(AID_R));
+    apdu_b(GPO_C, sizeof(GPO_C), GPO_R, sizeof(GPO_R));
+    for (int i = 0; i < 7; i++) {
+        const uint8_t rr[5] = {0x00, 0xB2, i + 1, 0x0C, 0x00};
+        apdu_b(rr, 5, rec, record(rec, 30 + 12 * i));
+    }
+    apdu_b(GAC_C, sizeof(GAC_C), GAC_R, sizeof(GAC_R));
+    late = 0;
+}
+// A payment reader without a card: six times REQB and VASUP-B, one slot and two in turn, twice WUPA and VASUP-A, all of
+// it again, then its field goes off for a moment
+static const uint8_t VASUP[] = {0x6A, 0x02, 0xC8, 0x01, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+static double poll_ms;
+static void poll_step(int type_b, int slots) {
+    const double t = now;
+    if (type_b) {
+        reader_b(BYTES(0x05, 0x00, slots), 1);
+        now = t + poll_ms / 2 * MS;
+        reader_b(VASUP, sizeof(VASUP), 1);
+    } else {
+        reader_a(BYTES(0x52), 0, 7, 1);
+        now = t + poll_ms / 2 * MS;
+        reader_a(VASUP, sizeof(VASUP), 1, 0, 1);
+    }
+    now = t + poll_ms * MS;
+}
+static void scenario_polling(void) {
+    poll_ms = env("POLL", 10.5);
+    keep_times = 0;             // it keeps its own
+    for (int half = 0; half < 2; half++) {
+        for (int i = 0; i < 6; i++) {
+            poll_step(1, i & 1);
+        }
+        for (int i = 0; i < 2; i++) {
+            poll_step(0, 0);
+        }
+    }
+    now += env("SILENT", 40) * MS;
+    field_off(env("OFF", 7.5) * MS);
+    now += 5.5 * MS;
+    poll_step(1, 0);
+    poll_step(0, 0);
+}
+// The card is taken away in the middle of an answer. The reader asks again, turns its field off, polls, and the card is back
+static void scenario_removed(void) {
+    activate_a(4, 1, 1);
+    now += 12000;
+    apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
+    scratch[0] = 0x02 | (bn & 1);
+    memcpy(scratch + 1, AID_C, sizeof(AID_C));
+    reader_a(scratch, sizeof(AID_C) + 1, 1, 0, 1);
+    const double t = now;
+    uint8_t rec[260];
+    const int n = record(rec, 100);
+    unheard = 1;
+    card_a(rec, n, 1);
+    unheard = 0;
+    fill(load, t + uniform(0.2, 0.8) * (now - t), now, 0);
+    for (int i = 0; i < 2; i++) {
+        no_answer();
+        reader_a(BYTES(0xB2 | (bn & 1)), 1, 0, 1);
+    }
+    no_answer();
+    field_off(env("OFF", 7.5) * MS);
+    now += 5.5 * MS;
+    reader_a(BYTES(0x52), 0, 7, 1);
+    reader_b(BYTES(0x05, 0, 0), 1);
+    gap();
+    activate_a(4, 1, 1);
+    now += 12000;
+    apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
+}
+
 int main(int c, char** v) {
     if (c != 6) {
         fprintf(stderr, "usage: %s seed ppm card_level noise plan\n", v[0]);
@@ -1331,6 +1479,14 @@ int main(int c, char** v) {
         felica_txn();
     } else if (!strcmp(pl, "exceptions")) {
         scenario_exceptions();
+    } else if (!strcmp(pl, "pay_a")) {
+        scenario_pay_a();
+    } else if (!strcmp(pl, "pay_b")) {
+        scenario_pay_b();
+    } else if (!strcmp(pl, "polling")) {
+        scenario_polling();
+    } else if (!strcmp(pl, "removed")) {
+        scenario_removed();
     } else
     for (; *pl; pl += 3) {
         if (*pl == 'A') {
