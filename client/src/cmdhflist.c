@@ -67,6 +67,9 @@ static bool gs_14a4_last_sw = false;
 // last Type A timeslot reader command, names the tag answer to it
 static uint8_t gs_14a_ts_cmd = 0;
 
+// slots of the last REQB / WUPB, 0 once another command came
+static uint8_t gs_14b_slots = 0;
+
 bool annotateIso14443aLastHasSW(void) {
     return gs_14a4_last_sw;
 }
@@ -250,30 +253,34 @@ static int annotateEcp(char *exp, size_t size, const uint8_t *cmd, uint16_t cmds
     // Version 0x01 format is 7 bytes long (including CRC)
     // Version 0x02 format is at least 7 bytes long, including CRC.
     // The low nibble of byte 2 defines extra payload length.
+    const char *ecp = NULL;
     if (cmd[1] == 0x01 && cmdsize == 7) {
-        snprintf(exp, size, "ECP1");
-        return PM3_SUCCESS;
-    }
-
-    if (cmd[1] == 0x02 && cmdsize == (cmd[2] & 0x0F) + 7) {
+        ecp = "ECP1";
+    } else if (cmd[1] == 0x02 && cmdsize == (cmd[2] & 0x0F) + 7) {
         // Byte 3 is the reader type
         switch (cmd[3]) {
             case 0x01:
-                snprintf(exp, size, "ECP2 (Transit)");
+                ecp = "ECP2 Transit";
                 break;
             case 0x02:
-                snprintf(exp, size, "ECP2 (Access)");
+                ecp = "ECP2 Access";
                 break;
             case 0x03:
-                snprintf(exp, size, "ECP2 (Identity)");
+                ecp = "ECP2 Identity";
                 break;
             case 0x05:
-                snprintf(exp, size, "ECP2 (AirDrop)");
+                ecp = "ECP2 AirDrop";
                 break;
             default:
-                snprintf(exp, size, "ECP2");
+                ecp = "ECP2";
                 break;
         }
+    }
+
+    if (ecp) {
+        // the same bytes go out as type A and type B, only the CRC tells them apart
+        const char *name = check_crc(CRC_14443_A, cmd, cmdsize) ? "VASUP-A" : check_crc(CRC_14443_B, cmd, cmdsize) ? "VASUP-B" : "VASUP";
+        snprintf(exp, size, "%s (%s)", name, ecp);
         return PM3_SUCCESS;
     }
 
@@ -2444,6 +2451,16 @@ void annotateIso14443b(char *exp, size_t size, uint8_t *cmd, uint16_t cmdsize, b
         return;
     }
 
+    // Slot-MARKER, APn = n5 for slot n + 1. CTS READ and MULTIREAD use some of these codes, so only in the slots of a REQB
+    uint8_t apn = cmd[0] >> 4;
+    if (cmdsize == 3 && (cmd[0] & 0x0F) == 0x05 && apn && apn < gs_14b_slots && check_crc(CRC_14443_B, cmd, cmdsize)) {
+        snprintf(exp, size, "SLOT-MARKER (slot %u)", apn + 1);
+        return;
+    }
+    if (cmd[0] != ISO14443B_HALT) {
+        gs_14b_slots = 0;
+    }
+
     if (annotateAskCts(exp, size, cmd, cmdsize)) {
         return;
     }
@@ -2490,28 +2507,10 @@ void annotateIso14443b(char *exp, size_t size, uint8_t *cmd, uint16_t cmdsize, b
                 break;
             }
 
-            switch (cmd[2] & 0x07) {
-                case 0:
-                    snprintf(exp, size, "1 slot ");
-                    break;
-                case 1:
-                    snprintf(exp, size, "2 slots ");
-                    break;
-                case 2:
-                    snprintf(exp, size, "4 slots ");
-                    break;
-                case 3:
-                    snprintf(exp, size, "8 slots ");
-                    break;
-                default:
-                    snprintf(exp, size, "16 slots ");
-                    break;
-            }
-            size_t n = strlen(exp);
-            if ((cmd[2] & 0x8))
-                snprintf(exp + n, size - n, "WUPB");
-            else
-                snprintf(exp + n, size - n, "REQB");
+            // the number of slots is 2^N, 5 - 7 are RFU
+            uint8_t slots = 1 << MIN(cmd[2] & 0x07, 4);
+            snprintf(exp, size, "%s (%u slot%s)", (cmd[2] & 0x08) ? "WUPB" : "REQB", slots, (slots == 1) ? "" : "s");
+            gs_14b_slots = slots;
             break;
         }
         case ISO14443B_ATTRIB:
