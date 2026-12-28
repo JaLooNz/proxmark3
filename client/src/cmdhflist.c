@@ -651,6 +651,10 @@ static const char *iso7816_ins_name(uint8_t ins) {
             return "MANAGE CHANNEL";
         case ISO7816_GET_RESPONSE:
             return "GET RESPONSE";
+        case ISO7816_GET_PROCESSING_OPTIONS:
+            return "GET PROCESSING OPTIONS";
+        case ISO7816_GENERATE_APPLICATION_CRYPTOGRAM:
+            return "GENERATE AC";
         default:
             return NULL;
     }
