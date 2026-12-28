@@ -253,30 +253,34 @@ static int annotateEcp(char *exp, size_t size, const uint8_t *cmd, uint16_t cmds
     // Version 0x01 format is 7 bytes long (including CRC)
     // Version 0x02 format is at least 7 bytes long, including CRC.
     // The low nibble of byte 2 defines extra payload length.
+    const char *ecp = NULL;
     if (cmd[1] == 0x01 && cmdsize == 7) {
-        snprintf(exp, size, "ECP1");
-        return PM3_SUCCESS;
-    }
-
-    if (cmd[1] == 0x02 && cmdsize == (cmd[2] & 0x0F) + 7) {
+        ecp = "ECP1";
+    } else if (cmd[1] == 0x02 && cmdsize == (cmd[2] & 0x0F) + 7) {
         // Byte 3 is the reader type
         switch (cmd[3]) {
             case 0x01:
-                snprintf(exp, size, "ECP2 (Transit)");
+                ecp = "ECP2 Transit";
                 break;
             case 0x02:
-                snprintf(exp, size, "ECP2 (Access)");
+                ecp = "ECP2 Access";
                 break;
             case 0x03:
-                snprintf(exp, size, "ECP2 (Identity)");
+                ecp = "ECP2 Identity";
                 break;
             case 0x05:
-                snprintf(exp, size, "ECP2 (AirDrop)");
+                ecp = "ECP2 AirDrop";
                 break;
             default:
-                snprintf(exp, size, "ECP2");
+                ecp = "ECP2";
                 break;
         }
+    }
+
+    if (ecp) {
+        // the same bytes go out as type A and type B, only the CRC tells them apart
+        const char *name = check_crc(CRC_14443_A, cmd, cmdsize) ? "VASUP-A" : check_crc(CRC_14443_B, cmd, cmdsize) ? "VASUP-B" : "VASUP";
+        snprintf(exp, size, "%s (%s)", name, ecp);
         return PM3_SUCCESS;
     }
 
