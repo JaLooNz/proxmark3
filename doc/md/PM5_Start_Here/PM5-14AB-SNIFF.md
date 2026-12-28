@@ -46,7 +46,7 @@ preamble, in either polarity, and starts with the sync code B2 4D. While a frame
 decoders are off. A command has an even code and an answer an odd one, that is how the trace tells
 them apart. The time of a frame counts from 48 bits before the sync code; a longer preamble does not show.
 
-In simulation all frames came through at 212 and 424 kbit/s, 500 ppm off, with a modulation index of
+FeliCa was never tested with a card on a device. In simulation all frames came through at 212 and 424 kbit/s, 500 ppm off, with a modulation index of
 8 to 30 %, an approaching card and power steps, also in sessions that change between A, B and FeliCa.
 Frames are lost with a card at the edge of the ADC's resolution and with an antenna of a high Q, see the table below.
 
@@ -57,8 +57,38 @@ The firmware flash has no room for a third image, so this one replaces the one f
 
 ## Results so far
 
-All of it is from simulated signals, the FPGA sources run in Verilator and the decoders are those of
-the firmware. **It has not run on a device yet.** `tools/pm5_sniff_sim` has the signal generator and the tests.
+### On a PM5
+
+Tested on 2026-12-28 with one PM5, one payment reader, one type A and one type B card, all at 106 kbit/s. The type B
+frames came only with a fix for readers that drive the ADC to its limit, the late answers of the type A card with a second one.
+Both are in.
+
+| Test | Firmware | Result |
+|---|---|---|
+| Type B, card and PM5 at the reader | with the first fix | 360, 418 and 529 type B frames in 10 s each, before it 2 in 8 s and 0 in 10 s |
+| Type A card some distance away | with both | 116 of 118 answers after the selection complete, in 17 activations |
+| Type B card some distance away | with both | 233 of 264, in 36 activations. 27 are missing, 18 of them to the last command of an activation |
+| Type A card close to the reader | the second fix without its last correction | 20 of 21 |
+| Reader polls without a card or with one | several | less than 1 % of the REQA lost, counted by the VASUP-A that follows each |
+
+*Complete* is with a right CRC. The distances were not measured.
+
+Pending, not tested on a device:
+
+- both cards close to the reader with the firmware as it is now
+- other readers and cards, and more than one PM5
+- 212, 424 and 848 kbit/s
+- FeliCa with a card. The reader sent no FeliCa polling that was seen
+- whether a card next to the idle PM5 is found each time after a sniff. The field of the PM5 is turned off then, which was not measured
+- how good the times and the limits of the signal messages are
+
+Two cards at once were tried before the last correction: two of the same type garble each other's answers, of a type A and a type B card both
+answers came.
+
+### In simulation
+
+All that follows is from simulated signals, the FPGA sources run in Verilator and the decoders are those of
+the firmware. The tables were made before the two fixes above. `tools/pm5_sniff_sim` has the signal generator and the tests.
 
 Frames decoded without an error, in percent, the same signals for each version. Most of the signals are far
 worse than what a reader and a card should make. *First* is the first version of the sniffer, *before* the one
@@ -238,8 +268,8 @@ and `trace export -1 -t abc` work on them. A sniff may be longer than the memory
   device goes away. `trace load` reads it.
 - `--us` shows the times in microseconds.
 
-**The sender has not run on a device yet.** Whether it disturbs the capture shows there only: a sniff with and one
-without `--live` of the same reader have to give the same frames.
+Used on a PM5 at a reader, one capture with `--live` has a complete transaction of 11 commands and answers. Pending: whether the sender disturbs the
+capture. A sniff with and one without `--live` of the same reader have to give the same frames. BLE and Wi-Fi are tested without a device only.
 
 - `armsrc/sniff_live.c`: whenever the decoders have caught up with the FPGA one USB packet of 64 bytes goes out, if the
   endpoint is free, nothing waits. Records are sent once there is 1 kB of them or after 20 ms, with the level of the signal. When the memory is half
@@ -254,7 +284,9 @@ without `--live` of the same reader have to give the same frames.
   depends on the place and the tuning of the antenna, it is good for steps but no field strength: the client tells on and off only. The changes stand behind the records of
   a packet, with the time of the trace: `sniff_field_t`. Clients that do not know them skip them. The time is that of the first or last
   conversion with a field, right to about 0.1 ms. A field that is off for less than 0.4 ms
-  is not seen. The limits are from the driver's scale, **not from a device**. A summary comes at the end of every sniff.
+  is not seen. The limits are from the driver's scale. On a PM5 they are **not good enough yet**: at a reader that turns its field off for 7 to 13 ms
+  once a round most of that was missed. The sensor is read only when the decoders are idle, and without a field it has spikes above 0.7 V. With the
+  field it reads about 30 V. A summary comes at the end of every sniff.
 - After 316 s the 32 bit time stamps start over. The list shows that, `trace export` counts on.
 
 `tools/pm5_sniff_sim/test_live.py` tests both ends without a device: the sender against a host that is slow, stalls or
