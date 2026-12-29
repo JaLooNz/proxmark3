@@ -98,6 +98,43 @@ force the recompile you want.
 - Keep the GPLv3 file header banner (see any existing `.c`/`.h`/`Makefile`)
   on new files; copy it verbatim from a neighboring file of the same type.
 
+## Diagrams
+
+Mermaid diagrams show how things work. A change that alters what one shows
+updates it in the same PR. Look for them with `git grep -l '```mermaid' -- '*.md'`.
+
+For the PM5 sniffer (`armsrc/iso14443ab*`, `armsrc/felica_sniff*`, `armsrc/hfsnoop.c`,
+`armsrc/pm5_sniff_hbr*`, `armsrc/sniff_*`, `fpga/pm5/hi_*`, `fpga/common/hi_sniffer.v`,
+`client/src/snifflive.c`, `client/src/hfsignal.c`, `client/src/cmdtrace.c`,
+`client/src/cmdhflist.c`, `client/src/traceexport.c`),
+these are in `doc/md/PM5_Start_Here/`:
+
+- `PM5-14AB-SNIFF.md`, *Who does what*: the five levels, overview of all card types, and its table.
+- `PM5-14AB-SNIFF-STAGES.md`: input, processing blocks, output and drops for each
+  type, the RF field and APDUs, and the table *What gets dropped*.
+
+Update them when a stage, block, input, output, rate or card type changes, and when
+something is dropped, no longer dropped, or now told to the user. Marks:
+
+- ▲ `(15)`: only in open PR 15. Add it with your PR, remove it once that is merged.
+- ○: not tried with a card on a PM5. Remove it only after such a run.
+- ✕ dropped: always with the word, red dashed border, in the colour of what is dropped.
+- – not decoded: heard, but there is no decoder. Grey dotted border, never ✕.
+- Levels, the same colour and badge everywhere: 🟠 RF field, 🟣 signal, 🔵 bits, 🟢 frames,
+  🟤 APDUs. A box has the colour of the level that leaves it.
+
+Each picture is also seen alone: it has a key of the marks and
+levels it uses, with a made-up example of each (never real card data), and says things in
+full, such as `212 to 848 kbit/s` and not `faster`.
+
+Take what they say from the code, not from the old diagram. Then render them and look
+at the pictures: no error, no text cut off or crossed by a line, readable at the width
+of a phone (390 pixels; keep a diagram to about 650 units, it gets scaled down):
+
+```
+npx -y @mermaid-js/mermaid-cli -e png -s 2 -i <page>.md -o /tmp/out.md
+```
+
 ## PR description format
 
 Structure the PR description in these sections:
@@ -137,6 +174,8 @@ Structure the PR description in these sections:
 - [ ] Existing comments in touched files preserved
 - [ ] New comments short and direct, no restated code or PR prose
 - [ ] `doc/commands.md` / `doc/commands.json` left untouched
+- [ ] Diagrams and their tables match the change, rendered and looked at (if it
+      alters what they show)
 
 ## Commit attribution
 
