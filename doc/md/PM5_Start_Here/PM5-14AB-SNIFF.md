@@ -33,10 +33,130 @@ is the stock one.
 | `armsrc/iso14443ab.c` | decoders, trace |
 | `armsrc/felica_sniff.c` | FeliCa frames |
 | `armsrc/sniff_live.c`, `client/src/snifflive.c` | live capture |
+| `client/src/hfsignal.c` | `hf abc signal` |
 | `client/src/traceexport.c` | `trace export` |
 
 212, 424 and 848 kbit/s are followed for both types and in both directions: the firmware reads the rates
 out of the PPS or ATTRIB and sets them once the card confirmed them. A polling command ends them.
+
+## Who does what
+Sniffing on a PM5 is split between its FPGA, its processor (ARM) and the PC. What they pass on has five levels, each made out of the one before:
+
+- 🟠 **RF field**: the reader's power, on or off.
+- 🟣 **Signal**: the small, fast changes of that field by which reader and card talk.
+- 🔵 **Bits**: the zeros and ones read out of the signal.
+- 🟢 **Frames**: all the bytes that one side sends in one go, with a checksum (CRC).
+- 🟤 **APDUs**: the commands and answers inside the frames. One can be spread over several frames, only the PC puts them together.
+
+The same small example at each level, with made-up bytes:
+
+```mermaid
+flowchart TB
+    f["🟠 <b>RF field</b>: reader power<br/>on, off for 5 ms, on<br/>▇▇▇▇▇▁▁▁▇▇▇▇▇"]
+    s["🟣 <b>Signal</b>: small and fast<br/>changes of the field<br/>▇▇▁▇▇▇▇▁▇▇▁▇"]
+    b["🔵 <b>Bits</b>: zeros and ones<br/>0100 0000 = the byte 02"]
+    r["🟢 <b>Frame</b>: bytes sent in one go<br/>02 · 00 B0 00 00 04 · 5D 18<br/>02: number of the block<br/>5D 18: checksum (CRC)"]
+    a["🟤 <b>APDU</b>: a command<br/>or answer, out of one or more frames<br/>00 B0 00 00 04<br/>= read 4 bytes"]
+    f ==>|"reader and card talk,<br/>PM5 FPGA measures"| s
+    s ==>|"PM5 FPGA or firmware<br/>decides 0 or 1"| b
+    b ==>|"PM5 firmware<br/>finds start and end"| r
+    r ==>|"PC only: client,<br/>trace export, ProxView"| a
+    classDef field fill:#fed7aa,stroke:#c2410c,stroke-width:2px,color:#111
+    classDef signal fill:#ddd6fe,stroke:#6d28d9,stroke-width:2px,color:#111
+    classDef bits fill:#bfdbfe,stroke:#1d4ed8,stroke-width:2px,color:#111
+    classDef frames fill:#bbf7d0,stroke:#15803d,stroke-width:2px,color:#111
+    classDef apdu fill:#e7d3c4,stroke:#78350f,stroke-width:2px,color:#111
+    class f field
+    class s signal
+    class b bits
+    class r frames
+    class a apdu
+    linkStyle 0,1,2,3 stroke:#64748b
+```
+
+Who makes what, for every card type. The colour of a box is the level that leaves it:
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 14, "rankSpacing": 30, "padding": 8, "subGraphTitleMargin": {"top": 4, "bottom": 32}}}}%%
+flowchart LR
+    subgraph fpga ["<b>PM5 FPGA</b><br/>in: 10 bits, 13.56 MHz"]
+        w1["<b>RF field</b><br/>not measured here"]
+        a1["<b>Type A</b><br/>Reader: 🟣 on or off,<br/>212 to 848 kbit/s ○<br/>Card, 106 kbit/s:<br/>🟣 strength<br/>Card, 212 to 848 kbit/s:<br/>🔵 bits ○"]
+        b1["<b>Type B</b><br/>Reader, 106 kbit/s:<br/>🟣 on or off<br/>Reader, 212 to 848 kbit/s:<br/>🔵 bits ○<br/>Card: 🔵 bits"]
+        f1["<b>FeliCa</b><br/>212 and 424 kbit/s<br/>Both sides: 🔵 bits"]
+        i1["<b>Innovatron, type B’</b><br/>Reader: 🟣 on or off<br/>Card: – not decoded"]
+        p1["<b>PicoPass</b><br/>Reader: 🟣 on or off<br/>Card: – not decoded"]
+        r1["<b>Any, raw recording</b><br/>🟣 8 bit samples,<br/>1.7 MB/s"]
+    end
+    subgraph arm ["<b>PM5 firmware</b><br/>in: 16 bits per 4.7 us"]
+        w2["Voltage of the<br/>antenna: 🟠 on, off"]
+        a2["🔵 Bits, then<br/>🟢 frames of both"]
+        b2["🔵 Bits, then<br/>🟢 frames of both"]
+        f2["🟢 Frames of both,<br/>from a card ○"]
+        i2["🟢 Polls after a type<br/>B one, ▲ all (15)"]
+        p2["🟢 Polls after a type<br/>B one, ▲ all (15)"]
+        r2["🟣 0.22 s, then<br/>memory is full"]
+    end
+    subgraph pc ["<b>PC</b><br/>in: USB 1.2 MB/s"]
+        w3["Tells 🟠 on, off<br/>▲ in the trace (11)"]
+        a3["🟢 Checks frames<br/>🟤 APDUs"]
+        b3["🟢 Checks frames<br/>🟤 APDUs"]
+        f3["🟢 Checks frames<br/>No APDUs"]
+        i3["🟢 Checks and<br/>names the poll"]
+        p3["🟢 ▲ Names<br/>the poll (15)"]
+        r3["🟣 Picture,<br/>▲ report (22)"]
+    end
+    w1 ~~~ w2 ==> w3
+    a1 ==> a2 ==> a3
+    b1 ==> b2 ==> b3
+    f1 ==> f2 ==> f3
+    i1 ==> i2 ==> i3
+    p1 ==> p2 ==> p3
+    r1 ==> r2 ==> r3
+    key["<b>Key</b>: colour = what goes on<br/>🟠 RF field: on, off 5 ms, on<br/>🟣 Signal: ▇▇▁▇▇▇▇▁▇<br/>🔵 Bits: 0100 0000<br/>🟢 Frames: 02 00 B0 … 18<br/>🟤 APDUs: 00 B0 00 00 04<br/>– not decoded: heard, but<br/>nothing here can read it<br/>○ not tried with a card<br/>on a PM5 yet<br/>▲ (15) comes with open<br/>pull request 15, others<br/>the same, not merged<br/>✕ What is dropped: in the<br/>pictures for each type"]
+    classDef field fill:#fed7aa,stroke:#c2410c,stroke-width:2px,color:#111
+    classDef signal fill:#ddd6fe,stroke:#6d28d9,stroke-width:2px,color:#111
+    classDef bits fill:#bfdbfe,stroke:#1d4ed8,stroke-width:2px,color:#111
+    classDef frames fill:#bbf7d0,stroke:#15803d,stroke-width:2px,color:#111
+    classDef apdu fill:#e7d3c4,stroke:#78350f,stroke-width:2px,color:#111
+    classDef box fill:#f1f5f9,stroke:#64748b,color:#111
+    classDef key fill:#fff,stroke:#64748b,color:#111,text-align:left
+    classDef none fill:#e5e7eb,stroke:#6b7280,stroke-width:2px,stroke-dasharray:2 4,color:#111
+    class w1 none
+    class a1,i1,p1,r1,r2,r3 signal
+    class b1,f1 bits
+    class w2,w3 field
+    class a2,b2,f2,i2,p2,f3,i3,p3 frames
+    class a3,b3 apdu
+    class fpga,arm,pc box
+    class key key
+    linkStyle 1,2,3,4,5,6,7,8,9,10,11,12,13 stroke:#64748b
+```
+
+▲ in an open pull request, its number in brackets. ○ not tried with a card on a PM5. – not decoded: heard, but nothing here can read it. Rates are in kbit/s, a cycle is one of the 13.56 MHz.
+FeliCa needs `hf abc sniff`, `hf 14ab sniff` has A and B only. Live frames go over BLE and Wi-Fi as well.
+
+| | FPGA | ARM firmware | Client on the PC | What decides it |
+|---|---|---|---|---|
+| Raw signal, `hf sniff` | A sample of 8 bits every 8 carrier cycles, 1.695 MB/s | Fills its memory, about 0.22 s, then sends it | Shows and saves it, `hf abc signal` measures it (new) | USB full speed carries 1.2 MB/s at most, so no live raw signal |
+| Reader, type A and B | Finds pauses and edges, slices them to bits | Puts frames together | Names the commands | Edges need every carrier cycle |
+| Card, type A at 106 kbit/s | Strength of the subcarrier, 4 values a bit half | Decides the bits, follows the clock of the card | | A wrong threshold in the FPGA could not be repaired later |
+| Card, type B, and type A above 106 kbit/s | Demodulates to bits | Puts frames together | | One bit lasts 16 cycles at 848 kbit/s |
+| FeliCa | Finds the preamble, gives bits | Puts frames together | Names the commands, checks them | |
+| Type A or B | Switches the card side at a polling command | Chooses the decoder | Lists both in one trace | The answer to REQA starts 86 us after it, too soon for the PC |
+| Bit rate after PPS or ATTRIB | Switches when it is told to | Reads the negotiation, tells the FPGA | | As above, so the ARM has to decode in any case |
+| Two cards at once, type A | | Notes bits with signal in both halves | Shows them | |
+| Signal at the limit of the ADC, card level | Measures them | Counts and averages, sends them with live frames | Warns live | |
+| Reader's field, on, off and steps | | Its own ADC reads the antenna voltage | Tells it live | The signal to the FPGA is AC coupled, it has no absolute level |
+| APDUs, type A and B | | | The list names the APDU in a first block, type A only. `trace export` and ProxView join the blocks | They need whole frames only, no speed |
+| Trace, live frames | | Keeps the trace, sends it by USB, BLE or Wi-Fi | Prints, saves, tells what was lost | The ARM has 4.7 us for a word of the FPGA, sending comes second |
+| CSV and XML | | | `trace export` | Not urgent, and the PC has the memory for it |
+| Card and reader characteristics, verdict | | | `hf abc signal`, from a raw recording (new) | Details need the raw signal. Live, the ARM can send only what it measures while it decodes (planned) |
+
+In open pull requests: RF OFF / ON in the trace (11), type A answers in noise (13), Innovatron and PicoPass polls (15), no loss while the ARM is behind (16),
+type A bits by their stronger half (20), a card at the limit of the ADC (21).
+
+What each stage does with a type, block by block, and what gets dropped on the way: [PM5-14AB-SNIFF-STAGES.md](PM5-14AB-SNIFF-STAGES.md).
 
 ## FeliCa
 
@@ -252,6 +372,40 @@ Contactless Interface Specification v4.0 (January 2026). *Tested* means in simul
 What this sniffer can not measure, because the signal is AC coupled and not calibrated: field strength
 in A/m, the modulation index, the load modulation amplitude in mV, the Q factor of the antennas. The
 card level it prints is in steps of the ADC and good for comparisons only.
+
+## Card and reader characteristics: `hf abc signal`
+
+It takes a raw recording and tells what the signal of the reader and the card is like:
+
+```
+hf sniff; hf abc signal
+hf sniff; data save -f myrecording
+hf abc signal -f myrecording -v
+```
+
+| Reported | What it is |
+|---|---|
+| Swing, levels, time at a limit | how strong the card is, and how much of an answer is cut off at the limits of the ADC |
+| Left after a bit | what remains of a modulated half at the end of the silent one after it, type A |
+| Parity right | answers of a type A card without a parity error |
+| Answers after | from the end of the command to the answer |
+| Pauses, command to command, field off | of the reader. An edge at the limit of the ADC has no depth that can be read |
+| Flat at the start | nothing came for so long after an edge at the very start. Up to 50 ms the field was probably off, no command before it proves that; a longer time can be a silent reader as well. It counts as field off if it is as long as the others in the recording |
+| Reader against ours | difference of the two clocks, from the slow wave it makes in the silence. Which one is slower comes from a long answer |
+
+The verdict says what to change, such as a card that is too strong. `-v` has a line for each frame, without its contents.
+
+- 106 kbit/s, and FeliCa. Faster frames of type A and B are counted as others, or as the type they look like.
+- There is no field strength in it, the signal is AC coupled.
+- There are two samples in a period of the subcarrier. Where both fall on its zero crossings it hardly shows, with 62 ppm every 9.5 ms. Type A answers are
+  read across that, by the shape of their bits. A weak one can be missed, and one of type B can seem to begin late.
+- A recording with another sampling rate than that of `hf sniff` gets a warning and no verdict. So does one with mostly commands above 106 kbit/s.
+- A direction of the clock needs a difference of about 32 ppm and an answer of 256 bytes, it has to move by more than a sample.
+- The analysis takes the signal in blocks as it comes (`client/src/hfsignal.h`). Live, there is no raw signal to feed it with, see the table above.
+
+`tools/pm5_sniff_sim/test_signal.py` tests it with recordings from the signal generator. The analysis also ran on a PC, as a program of
+its own, over real recordings at two readers: 58 with and without a phone, and 143 with and without plain cards, these after the fixes they led to
+as well. Pending: the command straight after `hf sniff` on a PM5.
 
 ## Live capture
 

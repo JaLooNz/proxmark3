@@ -19,6 +19,7 @@ make                                 # build/signal_gen, testbench
 ./test_scenarios.py                  # what a PM5 met at two readers, half a minute
 ./test_ranges.py                     # the same over ranges, `-v` tells where frames are lost, two minutes
 ./test_live.py                       # live capture, needs the client
+./test_signal.py                     # `hf abc signal`, needs the client and build/signal_gen
 ```
 
 One session by hand, a type B card at 106 kbit/s and a reader with a modulation index of 70 %:
@@ -57,6 +58,7 @@ Instead of rates the plan can name a scenario, run it with `testbench 1181`:
 | `test_scenarios.py` | the scenarios from real readers, see below |
 | `test_ranges.py` | the same with the signal, the times and the order of the polling drawn from ranges |
 | `test_live.py`, `live_host.c`, `live_air.c` | tests of `hf abc sniff --live`, sender and client, needs the client |
+| `test_signal.py` | tests of `hf abc signal`: signals as `hf sniff` records them |
 
 ## Scenarios from real readers
 
