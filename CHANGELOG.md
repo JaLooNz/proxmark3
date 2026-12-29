@@ -5,6 +5,7 @@ This project uses the changelog in accordance with [keepchangelog](http://keepac
 ## [unreleased][unreleased]
 - Added `hf 14a faultsim`, `hf 14b faultsim` - a card that breaks ISO14443 on purpose, 22 faults, tells how the reader took each
 - Added `tools/faultcard_test` - runs that card against a sound and a careless reader on a PC
+- Changed `hf abc sniff --live`, `hf 14ab sniff --live` - the PM5 stops the sniff when nobody takes the frames for 5 s, as after the client was killed (@JaLooNz)
 - Fixed `hf abc sniff --live` and `hf 14ab sniff --live` - they showed nothing and ignored Enter at a reader that polls without a pause (@JaLooNz)
 - Changed `data fitscore` - chip rate test ignores null correlator outputs instead of their rounding sign (@iceman1001)
 - Changed `data fitscore` / `data detectclock` / `lf t55xx detect` - modulation fit correlates without the FFT, about 2x faster (@iceman1001)
