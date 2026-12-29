@@ -54,14 +54,26 @@ TESTS = [
     ('strong reader, polling, off 13.4 ms', 'polling', -110, dict(STRONG, **EVENING), 0, 100, 0),
     ('polling, off 7.5 ms', 'polling', 40, dict(NORMAL, **DAY), 0, 100, 0),
     ('polling, off 13.4 ms', 'polling', 40, dict(NORMAL, **EVENING), 0, 100, 0),
-    ('strong reader, type A, late answers', 'pay_a', -110, dict(STRONG, **LATE_A), 0, 95, 5),
-    ('the same, strongest card', 'pay_a', -170, dict(STRONG, **LATE_A), 0, 90, 8),
-    ('the same, weakest card', 'pay_a', -15, dict(STRONG, **LATE_A), 0, 90, 8),
+    ('strong reader, type A, late answers', 'pay_a', -110, dict(STRONG, **LATE_A), 0, 100, 0),
+    ('the same, strongest card', 'pay_a', -170, dict(STRONG, **LATE_A), 0, 100, 0),
+    ('the same, weakest card', 'pay_a', -15, dict(STRONG, **LATE_A), 0, 100, 0),
     ('strong reader, type B, late answers', 'pay_b', -15, dict(STRONG, **LATE_B), 0, 95, 2),
     ('PC/SC reader, polling', 'pcsc', 40, STRONG, 0, 100, 0),
-    ('strong type A card, late answers', 'pay_a', 60, dict(NORMAL, LATE=8), 0, 95, 5),
-    ('weak type A card, far reader', 'pay_a', 20, dict(FAR, LATE=3), 0, 55, 35),
+    ('strong type A card, late answers', 'pay_a', 60, dict(NORMAL, LATE=8), 0, 100, 0),
+    ('weak type A card, far reader', 'pay_a', 20, dict(FAR, LATE=3), 0, 95, 4),
     ('weak type B card, late answers', 'pay_b', 15, dict(NORMAL, LATE=8), 0, 95, 2),
+    # The recorded signal of a phone. Its bits have a slope in the silent half, and its clock is not that of the PM5: in a long answer
+    # the edges move through a whole slot of the decoder
+    ('phone, long answers', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=1, ppm=-62), 0, 100, 0),
+    ('phone, further away', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=0.4, ppm=62), 0, 100, 0),
+    # closer by, at both limits of the ADC: the FPGA must not take the card for the reader
+    ('phone, at the limits', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=1, SHAPE=1, ppm=-62), 0, 97, 1),
+    ('phone, at the limits, second', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=1, SHAPE=2, ppm=62), 0, 97, 1),
+    # a phone where nothing is cut off, at the PM5 on 2026-12-29. With the time the ARM takes: test_arm.py
+    ('phone, 22 to 256 bytes', 'lengths', 0, dict(STRONG, LATE=8, WAVE=0.8, ppm=-62), 0, 100, 0),
+    ('phone, idle rounds', 'rounds', 0, dict(STRONG, ROUNDS=4, WAVE=0.8, ppm=-62), 0, 100, 0),
+    ('type A card, slow subcarrier', 'pay_a', -110, dict(STRONG, LATE=8, REC=254, FADE=32), 0, 95, 3),
+    ('type A payment, noise', 'pay_a', -40, dict(STRONG, LATE=8, REC=254, noise=8), 0, 97, 3),
     ('card taken away, strong reader', 'removed', -110, STRONG, 0, 90, 10),
     ('card taken away', 'removed', 40, NORMAL, 0, 90, 10),
     # where their answers overlap nothing right can come out
@@ -75,10 +87,12 @@ KNOWN = [('detuned antenna, weak reader', 'pay_a', 20, dict(G=700, AC=150, Q=35,
 def session(job):
     testbench, plan, level, noise, ppm, signal, seed = job
     with tempfile.TemporaryDirectory(dir='/dev/shm' if os.path.isdir('/dev/shm') else None) as d:
-        env = dict(os.environ, **{k: str(v) for k, v in signal.items()})
+        # by the way of the firmware, through the ring of its DMA. The bench does not stop the words there while the rates are set
+        ring = {'COST': '1'} if plan in ('pay_a', 'pay_b', 'polling', 'removed', 'pcsc', 'collide') else {}
+        env = dict(os.environ, **{k: str(v) for k, v in signal.items()}, **ring)
         args = [os.path.join(BUILD, 'signal_gen'), *map(str, (seed, ppm, level, noise, plan))]
         subprocess.run(args, cwd=d, env=env, check=True, capture_output=True)
-        out = subprocess.run([testbench, '1181'], cwd=d, check=True, capture_output=True, text=True).stdout
+        out = subprocess.run([testbench, '1181'], cwd=d, env=env, check=True, capture_output=True, text=True).stdout
         with open(os.path.join(d, 'expect.txt')) as f:
             sent = [x.strip() for x in f]
         other = []
@@ -128,7 +142,8 @@ def main():
             name, plan, level, signal, lost, share, false = t
             if a.match not in name:
                 continue
-            r = list(ex.map(session, [(a.testbench, plan, level, 1, 20 if s % 2 else -20, signal, s) for s in SEEDS]))
+            r = list(ex.map(session, [(a.testbench, plan, level, signal.get('noise', 1), signal.get('ppm', 20 if s % 2 else -20),
+                                  {k: v for k, v in signal.items() if k not in ('noise', 'ppm')}, s) for s in SEEDS]))
             cmd, ans = [[sum(x[k][i] for x in r) for i in (0, 1)] for k in (0, 1)]
             more = sum(x[2] for x in r)
             ok = cmd[1] - cmd[0] <= lost and 100 * ans[0] >= share * ans[1] and more <= false

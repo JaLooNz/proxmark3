@@ -41,6 +41,8 @@ Instead of rates the plan can name a scenario, run it with `testbench 1181`:
 | `random` | random sessions with some of these errors |
 | `collide` | two to five cards at once, type A and B |
 | `felica` | polling, services, read, write, system code |
+| `lengths` | a type A card with answers of 22, 37, 46, 74, 119, 134, 163, 191 and 256 bytes, made-up data |
+| `rounds` | a PC/SC reader with a card that stays on it: WUPA, ANTICOLLISION and SELECT, silence, a WUPA that the selected card does not answer, HLTA. The field stays on. `ROUNDS`, `QUIET` ms a round |
 | `pay_a`, `pay_b` | a payment, the card answers up to `LATE` ms late, with records of 199 and 256 bytes and S(WTX) (type A) |
 | `polling` | a payment reader without a card: REQB, WUPA and VASUP in its order or that of `ORDER`, the field off once a round |
 | `pcsc` | a round of a PC/SC reader without a card: type A and B, FeliCa, Innovatron and PicoPass, the field off three times |
@@ -54,9 +56,45 @@ Instead of rates the plan can name a scenario, run it with `testbench 1181`:
 | `testbench.cpp` | clock, ADC, SPI and SSC around the HF side of the FPGA image, and the loop to the decoders |
 | `make_decoder.py` | takes the decoders out of the firmware sources |
 | `bench.py` | the conditions and the count of the frames |
+| `test_arm.py` | an ARM as slow as that of a PM5, see below |
 | `test_scenarios.py` | the scenarios from real readers, see below |
 | `test_ranges.py` | the same with the signal, the times and the order of the polling drawn from ranges |
 | `test_live.py`, `live_host.c`, `live_air.c` | tests of `hf abc sniff --live`, sender and client, needs the client |
+
+## The time the ARM takes
+
+The decoders have 64 carrier cycles for each period of 64, of which there are 212000 a second. While a type A reader is silent, the FPGA
+sends two words a period. If the decoders are slower, the DMA overtakes them and up to 512 words are lost. With `ARM=1` the
+test bench takes as long for the words as the ARM of a PM5 did, `ARM=1.2` 1.2 times as long. `test_arm.py` runs a payment and the idle
+rounds of a reader that way, for a phone at a spot without clipping, a stronger one and two with clipping. Any lost data fails.
+
+An older version of the sniffer with today's bench: `make ROOT=<its checkout> FPGA=<its checkout>/fpga BUILD=<directory>`, then
+`./test_arm.py -t <directory>/testbench`. It needs `sniff14ab_behind()`, versions before do not notice what they lose.
+
+| Version | PM5, 4 payments, 32 answers | Here, the same 8 lengths, spot without clipping |
+| --- | --- | --- |
+| tables in the flash | 11 right: 22 bytes 4 of 4, 37, 46 and 74 2 of 4 each, 119 1 of 4, longer none. 380 to 574 losses a payment | 13 right: 3, 3, 2, 3, 1, then 1, 0, 0 of 4. 107 losses in four sessions |
+| tables in RAM | 32 right, 49 to 76 losses a payment. Idle: one a round, 1.17 ms each | 28 right, 18 losses in four sessions. Idle: 5 in 6 rounds, 1.18 ms each |
+| short way for silence | not run yet | 32 right, none lost, up to `ARM=1.2`. At 1.3 it loses data |
+
+Measured on a PM5 on 2026-12-29, with a phone beside a PC/SC reader:
+
+- the answers that came through by their length, how often data was lost, and for how long
+- the times of the reader's commands in a round, from a recording, and about 88 to 100 ms a round, the field on all the time
+- the phone's signal: 82 to 85 of 255 steps from top to bottom where nothing is cut off (`WAVE=0.8`), and the shapes at the limits of the ADC
+
+Fitted to that, by trial:
+
+- 64.9 cycles a period in silence for the version with its tables in RAM: it loses data once in about 90 ms
+- what a word takes longer with the tables in the flash. The answers by length match that way, the number of losses is lower than on the PM5
+
+Assumed:
+
+- how the time of a period is split between its two words, and the time of each step of `sniff14ab_silence()`: from the
+  instructions, times what the ARM took longer than its instructions in the version before. So the last row is a forecast, not a result
+- how late the phone answers, 20 to 60 ms. Whether a loss hits an answer is chance: the version with its tables in RAM lost some here,
+  and none of the 32 on the PM5
+- all data, the UID included, is made up. The recordings are not part of this repository
 
 ## Scenarios from real readers
 
@@ -70,6 +108,9 @@ missed. `test_scenarios.py` has signals that show the same. Frames right of four
 | Strong reader, type A card that answers up to 37 ms late | 80 / **32** of 80 / 80 | 80 / **32** | 80 / 77 | 80 / 77 |
 | The strongest card there | 80 / **0** of 80 / 80 | 80 / **0** | 80 / 74 | 80 / 74 |
 | Weak type A card, pauses of the reader below the limit of the ADC | 80 / 54 of 80 / 80 | 80 / 54 | **65** / 60 | 80 / 63 |
+
+The phone (`WAVE`) lost a third of its answers before the decoder went by the stronger half of a bit: a 0 whose edges were not where the
+decoder looked for them had some signal in both halves and was taken for a 1, as if two cards had answered.
 
 `-t` runs the tests with the test bench of another version. The other scenarios, the field off without a strong reader, a card
 that is taken away and several cards, had no fault of their own, they are there to keep it that way.
@@ -89,6 +130,8 @@ have card data and are not here.
 | Level between frames | 20 to 96 ADC steps to the side of a strong field | `BIAS` |
 | Card, peak to peak | 12 to 151 steps of 8 bits | card level 14 to 175 |
 | Card, direction | it makes the field at the PM5 **stronger**: -102 at one side, +41 at the other | card level below 0 |
+| A phone as the card | 43 long answers, one waveform for each pair of bits, its clock 62 ppm off | `WAVE`, the waveform is in `signal_gen.c`, 0.2 to 1.2 times as strong |
+| The same phone closer by | two transactions, its answers reach both limits of the ADC | `SHAPE` 1 and 2, `WAVE` 0.6 to 1.1 |
 | Noise | 0.9 to 2.6 ADC steps, standard deviation | noise 0.5 to 1.6 |
 | Answers | type A up to 37 ms after the command, type B 42 ms | `LATE` |
 | Field off | payment reader 7.1 to 8.5 and 13.4 ms, PC/SC reader 5.1 and 5.4 ms | `OFF`, plan `pcsc` |
@@ -104,7 +147,10 @@ have card data and are not here.
 - **Type B edges that stay at the limit for more than about 80 cycles.** All type B commands are lost, a bit has 128 cycles. The payment reader has up to 72
   at the top, so there is little room.
 
-Both are in the tests, but do not count.
+- **A card much stronger than that phone.** From about 1.2 times its signal on, the bursts of the card stay at the limit as long as a pause of the reader
+  begins, and the FPGA takes them for commands. Its answers are lost then, the commands of the reader are not.
+
+They are in the tests, but do not count.
 
 The simulation has all the time it needs. Whether the ARM keeps up shows on a device only.
 
