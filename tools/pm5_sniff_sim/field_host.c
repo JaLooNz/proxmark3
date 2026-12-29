@@ -49,6 +49,18 @@ static uint32_t AdcRssiDataToMilliVolt(uint16_t v, int ch) {
     return v * 10;
 }
 
+// what goes in the trace
+static struct {
+    uint32_t time;
+    bool on;
+} logged[1000];
+static int logs;
+static bool LogTraceField(bool on, uint32_t time) {
+    logged[logs].time = time;
+    logged[logs++].on = on;
+    return true;
+}
+
 //SOURCE
 
 static sniff_field_change_t got[1000];
@@ -59,6 +71,7 @@ static void run(const char *name, uint32_t (*a)(uint32_t), uint32_t ms, bool tak
     antenna = a;
     now = 0;
     n = 0;
+    logs = 0;
     SniffFieldStart();
     while (now < ms * 13560) {
         SniffFieldWatch(now);
@@ -95,6 +108,14 @@ static void count(int want) {
     }
 }
 
+static void expect_log(int i, double ms, bool on) {
+    const double t = logged[i].time / 13560.0;
+    if (i >= logs || t < ms - 0.1 || t > ms + 0.1 || logged[i].on != on) {
+        printf("  trace %d: %.2f ms %d, not %.2f ms %d\n", i, t, logged[i].on, ms, on);
+        bad++;
+    }
+}
+
 static uint32_t nothing(uint32_t us) {
     return 40 + rand() % 80;
 }
@@ -114,6 +135,43 @@ static uint32_t closer(uint32_t us) {
 static uint32_t edge(uint32_t us) {
     return 850 + rand() % 140;
 }
+// As measured with a PM5 at a reader: 30 V, 23 V in its frames, a rise of 1 ms. Without the field 0.56 to 0.59 V and
+// spikes. Here `spikes` percent of the samples have one, up to spike_mv. That share was not measured
+static uint32_t field_mv, spikes, spike_mv, off_us;
+static uint32_t polls(uint32_t us) {
+    const uint32_t t = us % 50000;
+    if (t < off_us) {
+        return (uint32_t)rand() % 100 < spikes ? 750 + rand() % (spike_mv - 749) : 560 + rand() % 31;
+    }
+    const uint32_t on = MIN(field_mv, 560 + (t - off_us) * field_mv / 1000);
+    const bool frame = t > 20000 && t < 21000;
+    return on - (frame ? rand() % (on / 4 + 1) : rand() % (on / 50 + 1));
+}
+// 20 rounds of polling: 19 pauses of the field, and nothing else
+static void polling(uint32_t mv, uint32_t percent, uint32_t spike, uint32_t us) {
+    char name[80];
+    snprintf(name, sizeof(name), "%u mV, off %u us, %u%% spikes to %u mV", mv, us, percent, spike);
+    field_mv = mv;
+    spikes = percent;
+    spike_mv = spike;
+    off_us = us;
+    run(name, polls, 1000, true);
+    if (logs != 40) {
+        printf("  %d in the trace, not 40\n", logs);
+        bad++;
+        return;
+    }
+    // the rise takes a while to the limit
+    const double rise = 1000.0 / mv;
+    for (int i = 0; i < logs; i++) {
+        const double want = i / 2 * 50 + (i & 1 ? us / 1000.0 + rise / 2 : 0);
+        const double t = logged[i].time / 13560.0;
+        if (logged[i].on != (i & 1) || t < want - 0.3 - rise / 2 || t > want + 0.3 + rise / 2) {
+            printf("  trace %d: %.2f ms %d, not %.2f ms\n", i, t, logged[i].on, want);
+            bad++;
+        }
+    }
+}
 static uint32_t fast(uint32_t us) {
     return us / 2000 % 2 ? 5000 : 0;
 }
@@ -127,14 +185,32 @@ int main(void) {
     expect(1, 20, true, 5000);
     expect(2, 60, false, 100);
     expect(3, 65.1, true, 5000);
+    expect_log(0, 0, false);
+    expect_log(1, 20, true);
+    expect_log(2, 60, false);
+    expect_log(3, 65.1, true);
     run("frames", modulated, 500, true);
     count(1);
+    if (logs) {     // it was there from the start
+        bad++;
+    }
     run("closer", closer, 500, true);
+    if (logs) {     // a change of the strength is not in the trace
+        bad++;
+    }
     if (n < 5 || n > 15 || (got[n - 1].level & 0x7FFF) < 500) {
         bad++;
     }
     run("edge", edge, 500, true);
     count(1);
+    for (int i = 0; i < 4; i++) {
+        const uint32_t mv[] = {30000, 5000, 2000, 1300};
+        polling(mv[i], 0, 850, 7500);
+        polling(mv[i], 10, 850, 13200);
+        polling(mv[i], 15, 850, 7500);
+        polling(mv[i], 15, 1400, 5100);
+    }
+    polling(30000, 100, 850, 7500);
     // the host takes nothing: the first ones stay, the last is how it is now
     run("host stalls", fast, 199, false);
     if (SniffFieldPending() != 32) {

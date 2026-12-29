@@ -313,11 +313,15 @@ typedef struct {
     bool isResponse : 1;
     uint8_t frame[];
     // data_len         bytes of data
-    // ceil(data_len/8) bytes of parity
+    // ceil(data_len/8) bytes of parity, at least one
 } PACKED tracelog_hdr_t;
 
 #define TRACELOG_HDR_LEN sizeof(tracelog_hdr_t)
 #define TRACELOG_PARITY_LEN(x) (((x)->data_len - 1) / 8 + 1)
+
+// A change of the reader's field: no data, no duration, and the parity byte tells whether it is on
+#define TRACELOG_IS_FIELD(x)    ((x)->data_len == 0 && (x)->duration == 0)
+#define TRACELOG_FIELD_ON(x)    ((x)->frame[0] == 1)
 
 // T55XX - Extended to support 1 of 4 timing
 typedef struct {

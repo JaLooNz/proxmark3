@@ -50,6 +50,7 @@ typedef struct {
     bool strong;            // the signal is told to be so
     bool weak[2];
     bool field;             // the reader's field is told to be on
+    bool field_records;     // the trace itself tells of it
 } sniff_live_state_t;
 
 // A packet of CMD_HF_ISO14443AB_LIVE. The communication thread calls it: whatever holds up the printing, a
