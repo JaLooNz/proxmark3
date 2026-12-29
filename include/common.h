@@ -113,8 +113,11 @@ extern bool g_tearoff_enabled;
 // if you use '__attribute__((target("arm")))' for CM4 kernal, will error when compile(error: target CPU does not support ARM mode)
 #ifdef PM5
 #define RAMFUNC __attribute((section(".ramfunc"))) __attribute__((noinline))
+// for tables of a RAMFUNC: constants are at the end of the flash, a read there takes about as long as 100 instructions
+#define RAMTABLE __attribute__((section(".data.tables")))
 #else
 #define RAMFUNC __attribute((long_call, section(".ramfunc"))) __attribute__((target("arm"))) __attribute__((noinline))
+#define RAMTABLE
 #endif
 
 #ifndef PM3_ROTR

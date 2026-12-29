@@ -48,6 +48,7 @@ STUBS = r'''#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #define RAMFUNC
+#define RAMTABLE
 #define LED_A_ON()
 #define LED_A_OFF()
 #define LED_B_ON()
@@ -57,6 +58,7 @@ STUBS = r'''#include <stdint.h>
 #define LED_D_ON()
 #define LED_D_OFF()
 #define ABS(a) ((a)<0?-(a):(a))
+#define DMA_BUFFER_SIZE 512
 #define ARRAYLEN(x) (sizeof(x)/sizeof((x)[0]))
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define MAX(a,b) ((a)>(b)?(a):(b))
@@ -115,7 +117,15 @@ miller = cut(
 )
 parts.append(re.sub(r'\bDemod\b', 'DemA', re.sub(r'\bUart\b', 'UartA', miller)))
 end = '// for the live frames' if '// for the live frames' in iso14443ab else 'int SniffIso14443ab('
-parts.append(cut(iso14443ab, '#define SNIFF14AB_NONE', end))
+decoder = cut(iso14443ab, '#define SNIFF14AB_NONE', end)
+# for the time it takes
+for start, count in (
+    ('bool sniff14ab_soft_word(uint16_t w2) {', 'n_card++;'),
+    ('bool sniff14ab_reader_b(uint8_t bit, uint32_t half) {', 'n_sample++;'),
+    ('const uint16_t v = lin[amp];', '{ static bool line; n_line += line != (amp > 2); line = amp > 2; }'),
+):
+    decoder = decoder.replace(start, start + ' ' + count)
+parts.append('static unsigned n_card, n_sample, n_line;\n' + decoder)
 
 if fast:
     init = 'sniff14ab_hbr_init(y[0], y[1], y[2], y[3]);'
@@ -131,7 +141,61 @@ signal = ''
 if 'waits_pinned' in iso14443ab:
     signal = ('fprintf(stderr, "at the rail %u of %u, level A %u B %u\\n", s_ab.waits_pinned, s_ab.waits, '
               's_ab.lv_cnt[0] ? s_ab.lv_sum[0] / s_ab.lv_cnt[0] : 0, s_ab.lv_cnt[1] ? s_ab.lv_sum[1] / s_ab.lv_cnt[1] : 0);')
-parts.append('''
+# How long an ARM takes for the words, in carrier cycles. A period has 64 of them, and two words while a type A reader is silent.
+#   measured on a PM5   without sniff14ab_silence() the buffer of 496 words fills in about 90 ms of silence: 0.9 cycles too long a period.
+#                       Without the tables in RAM as well: 380 times in a payment of 6 s, and by the length of the answers (test_arm.py)
+#   fitted to that      FLASH_LOOP and FLASH_LINE, what the loop and the table took longer when they were in the slow part of the flash
+#   assumed             how WORD is split in two, and the times of the short way. They are from the instructions, times what WORD takes
+#                       longer than its instructions
+TIMES = '''
+#define FIRST 6.5           // the first word of two, it is only stored
+#define WORD 58.4           // the second, or a single one
+#define CALL 20.            // the short way: to get there,
+#define QUIET 2.            // a period without a signal,
+#define CARD 34.            // one with an answer,
+#define SAMPLE 4.5          // and a sample for the type B reader
+#define FLASH_LOOP 2.       // a word
+#define FLASH_LINE 2.5      // an amplitude in another line of the table than the one before
+'''
+lost = ring = ''
+if 'sniff14ab_behind' in iso14443ab:
+    in_ram = 'sniff14ab_run(' in iso14443ab
+    short = 'sniff14ab_silence(' in iso14443ab
+    # as the loop in the firmware does
+    ring = '''    *rate = -1;
+    *time = 0;
+    static unsigned left;
+    if (left == 0) {
+        left = sniff14ab_behind(at);
+        if (left == 0) {
+            return 0;
+        }
+        %s
+        left = MIN(left, %s);
+    }
+    left--;
+    const unsigned w = ring[s_ab.next];
+    s_ab.next = (s_ab.next + 1) & (DMA_BUFFER_SIZE - 1);
+    s_ab.behind--;
+    n_line = 0;
+    *rate = decoder_word(w);
+    *time = (s_ab.have_first ? FIRST : WORD) + %s;
+    return 1;''' % ('''if (left == 1 && s_ab.have_first == false && (ring[s_ab.next] & 0x03F8) == 0x0208) {
+            left = 0;
+            return 0;
+        }
+        bool full = false;
+        n_card = n_sample = 0;
+        const unsigned n = (left > 1) ? sniff14ab_silence(ring, MIN(left, 64), &full) : 0;
+        if (n) {
+            s_ab.next &= DMA_BUFFER_SIZE - 1;
+            left = 0;
+            if (s_ab.nego_set) { s_ab.nego_set = false; *rate = s_ab.rate_tag | (s_ab.rate_rdr << 2); }
+            *time = CALL + (n / 2 - n_card) * QUIET + n_card * CARD + n_sample * SAMPLE;
+            return n;
+        }''' if short else '', 's_ab.have_first ? 1 : 8' if short else '8' if in_ram else '1', '0' if in_ram else 'FLASH_LOOP + n_line * FLASH_LINE')
+    lost = ('fprintf(stderr, "overruns %u, %u periods, buffer %u\\n", s_ab.overruns, s_ab.overrun_periods, s_ab.most_behind);')
+parts.append(TIMES + '''
 static uint8_t cur(void) {
     return "-ABC"[s_ab.type == SNIFF14AB_A ? 1 : s_ab.type == SNIFF14AB_B ? 2 : s_ab.type == SNIFF14AB_NONE ? 0 : 3];
 }
@@ -154,6 +218,12 @@ int decoder_word(unsigned w) {
     return -1;
 }
 
+// The decoder reads from the buffer of the DMA, at: the word that is written next. Returns how many it read,
+// 0 when it has all of them. More than one: the reader and the card are silent. time: what an ARM takes for them.
+int decoder_read(const unsigned short *ring, unsigned at, int *rate, double *time) {
+%s
+}
+
 // periods of 64 cycles that went by while the rates were set
 void decoder_lost(unsigned n) {
     s_ab.words += n;
@@ -163,7 +233,7 @@ void decoder_end(void) {
     fclose(tr);
     %s
 }
-''' % (init, rates, signal))
+''' % (init, rates, ring, signal + lost))
 
 with open(out, 'w') as f:
     f.write('\n'.join(parts))

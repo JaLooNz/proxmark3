@@ -17,7 +17,7 @@ $(BUILD)/testbench: testbench.cpp $(BUILD)/decoder.o $(HDL) | $(BUILD)
 	rm -f $(BUILD)/verilator/Vfpga_hf
 	$(VERILATOR) --cc --exe --build -O3 -Wno-fatal -Wno-lint -Wno-style --x-initial 0 --x-assign 0 -CFLAGS -O2 \
 		-DPM5 -DWITH_TIMODE --top-module fpga_hf --Mdir $(BUILD)/verilator -I$(FPGA)/common \
-		$(FPGA)/common/define.v $(HDL) $(CURDIR)/testbench.cpp $(CURDIR)/$(BUILD)/decoder.o > $(BUILD)/verilator.log
+		$(FPGA)/common/define.v $(HDL) $(CURDIR)/testbench.cpp $(abspath $(BUILD)/decoder.o) > $(BUILD)/verilator.log
 	cp $(BUILD)/verilator/Vfpga_hf $@
 
 $(BUILD)/decoder.o: make_decoder.py $(ARM) | $(BUILD)
@@ -31,6 +31,8 @@ $(BUILD):
 check: all
 	python3 test_scenarios.py
 	python3 test_ranges.py
+	python3 test_overrun.py
+	python3 test_arm.py
 	python3 bench.py -s 1
 
 clean:

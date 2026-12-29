@@ -18,6 +18,7 @@
 // Tag: the FPGA's bits without preamble and start bit; bytes LSB first with odd parity, the last without, then an end
 // bit; a frame ends after 2 bytes without a bit. See doc/md/PM5_Start_Here/PM5-14A-SNIFF.md, 5.3.
 //-----------------------------------------------------------------------------
+#include "common.h"
 #include "pm5_sniff_hbr.h"
 
 static uint8_t odd_parity8(uint8_t v) {
@@ -232,9 +233,9 @@ bool BpskHbrDecode(tBpskHbr *b, uint8_t nibble, uint32_t t, uint8_t slot) {
 // per FPGA rate code 1 .. 3 (212 / 424 / 848 kbit/s), in fc, measured on recorded captures replayed through the
 // gateware: from a pause's slot time back to its half-height start, a pause's half-height width, and from a card's
 // first data bit back to its answer's first modulation (the preamble, the start bit and the demodulator's lag)
-static const uint16_t mhbr_lag[3] = {111, 110, 57};
-static const uint16_t mhbr_width[3] = {28, 19, 10};
-static const uint16_t bhbr_lag[3] = {687, 572, 563};
+static const uint16_t mhbr_lag[3] RAMTABLE = {111, 110, 57};
+static const uint16_t mhbr_width[3] RAMTABLE = {28, 19, 10};
+static const uint16_t bhbr_lag[3] RAMTABLE = {687, 572, 563};
 
 void MillerHbrAirTimes(const tMillerHbr *m, uint8_t rate, uint32_t *start, uint32_t *end) {
     uint8_t i = (rate >= 1 && rate <= 3) ? rate - 1 : 0;
