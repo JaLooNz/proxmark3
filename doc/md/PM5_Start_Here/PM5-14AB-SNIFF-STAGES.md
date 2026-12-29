@@ -80,7 +80,7 @@ flowchart TB
         d2["<b>✕ dropped, silent</b><br/>🟣 Steps under a quarter<br/>of the largest, ringing"]
         b3["Spots a type A poll:<br/>turns the card side on"]
     end
-    x1(["🟣 <b>Signal, on or off</b><br/>every 16 cycles, or 8<br/>at 848 kbit/s ○"])
+    x1(["🟣 <b>Signal, on or off</b><br/>every 16 cycles, or 8<br/>at 848 kbit/s.<br/>212 to 848 ○"])
     subgraph g2 ["&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<b>PM5 firmware</b>"]
         b4["Miller decoding:<br/>🔵 bits from the places<br/>of the pauses"]
         d4["<b>✕ dropped, silent</b><br/>🟢 Impossible pattern"]
@@ -151,9 +151,9 @@ flowchart TB
     x1(["🟣 <b>Strength at 106 kbit/s</b><br/>4 bits every 16 cycles<br/>🔵 <b>Bits at 212 to 848</b> ○"])
     subgraph g2 ["&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<b>PM5 firmware</b>"]
         b4["Learns the noise,<br/>waits for a start bit"]
-        d4["<b>✕ dropped, silent</b><br/>🟢 Answers too weak<br/>for it ▲ (13)"]
+        d4["<b>✕ dropped, silent</b><br/>🟢 Answers too weak<br/>for it ▲ (13) ○"]
         b5["Manchester decoding:<br/>compares the halves<br/>of a 🔵 bit"]
-        d5["<b>✕ dropped, silent</b><br/>🔵 Strength of each bit,<br/>signal in both halves<br/>after the 8th byte"]
+        d5["<b>✕ dropped, silent</b><br/>🔵 Strength of each bit,<br/>signal in both halves<br/>after the 8th byte<br/>▲ (20)"]
         b6["Follows the clock,<br/>bytes and parity,<br/>ends without subcarrier"]
         d6["<b>✕ dropped, counted</b><br/>🟢 Pieces of 1 to 3 bits,<br/>mostly noise"]
     end
@@ -163,7 +163,7 @@ flowchart TB
         b8["Names some answers"]
     end
     x3(["🟢 <b>Lines in the list</b><br/>errors are marked,<br/>the status of an 🟤 APDU"])
-    key["<b>Key</b><br/>🟣 Signal, such as<br/>▇▇▁▇▇▇▇▁▇<br/>🔵 Bits, such as<br/>0100 0000<br/>🟢 Frames, such as<br/>02 00 B0 … 18<br/>🟤 APDUs, such as<br/>00 B0 00 00 04<br/>✕ dropped on the way,<br/>red dashed border<br/>silent: nothing tells you<br/>counted: the summary<br/>at the end tells how many<br/>○ not tried with a card<br/>on a PM5 yet<br/>▲ (13) comes with open<br/>pull request 13,<br/>not merged<br/>▲ (21) comes with open<br/>pull request 21,<br/>not merged<br/>cycle: of the 13.56 MHz"]
+    key["<b>Key</b><br/>🟣 Signal, such as<br/>▇▇▁▇▇▇▇▁▇<br/>🔵 Bits, such as<br/>0100 0000<br/>🟢 Frames, such as<br/>02 00 B0 … 18<br/>🟤 APDUs, such as<br/>00 B0 00 00 04<br/>✕ dropped on the way,<br/>red dashed border<br/>silent: nothing tells you<br/>counted: the summary<br/>at the end tells how many<br/>○ not tried with a card<br/>on a PM5 yet<br/>▲ (13) comes with open<br/>pull request 13,<br/>not merged<br/>▲ (20) comes with open<br/>pull request 20,<br/>not merged<br/>▲ (21) comes with open<br/>pull request 21,<br/>not merged<br/>cycle: of the 13.56 MHz"]
 
     x0 ==> b1
     b1 -.-> d1
@@ -551,7 +551,7 @@ flowchart TB
 | 🟣 Signal | What a type A card sends while the reader seems to send | FPGA, `hi_iso14443ab_demod` | yes. A loss when a card at the limit of the ADC is taken for the reader | *Signal too strong* tells of a reader at the limit, not of this | 21 |
 | 🟣 Signal | Cards of a type that is not selected, all cards before the first poll | FPGA, `hi_iso14443ab` | yes, one card side for all | no | |
 | 🟣 Signal | 7 of 8 samples, 2 of 10 bits, all but 0.22 s | `hf sniff`, FPGA and `HfSniff()` | a limit of link and memory | no | |
-| 🟣 🔵 Words of the FPGA | What comes while the ARM is behind | `SniffIso14443ab()` | loss | no | 16: avoids it, and tells how much of the buffer was used |
+| 🟣 🔵 Words of the FPGA | What comes while the ARM is behind | `SniffIso14443ab()` | loss | no | 16: none lost without a card, and it counts and tells what is lost. With a phone long answers were still lost |
 | 🟣 🔵 Words of the FPGA | A few at a change of the bit rate, the times are put right | `SniffIso14443ab()` | a side effect | no | |
 | 🔵 Bits | How clear a bit was | ARM for type A at 106, `sniff14ab_soft_slot()`, else FPGA | yes | no | |
 | 🔵 Bits | Signal in both halves of a type A bit, a sign of two cards | `sniff14ab_soft_slot()` | after the 8th byte, yes | the first 8 bytes: collisions are counted and shown | 20: only where two cards can answer |

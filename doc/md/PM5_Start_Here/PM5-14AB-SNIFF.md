@@ -81,7 +81,7 @@ Who makes what, for every card type. The colour of a box is the level that leave
 flowchart LR
     subgraph fpga ["<b>PM5 FPGA</b><br/>in: 10 bits, 13.56 MHz"]
         w1["<b>RF field</b><br/>not measured here"]
-        a1["<b>Type A</b><br/>Reader: 🟣 on or off<br/>Card, 106 kbit/s:<br/>🟣 strength<br/>Card, 212 to 848 kbit/s:<br/>🔵 bits ○"]
+        a1["<b>Type A</b><br/>Reader: 🟣 on or off,<br/>212 to 848 kbit/s ○<br/>Card, 106 kbit/s:<br/>🟣 strength<br/>Card, 212 to 848 kbit/s:<br/>🔵 bits ○"]
         b1["<b>Type B</b><br/>Reader, 106 kbit/s:<br/>🟣 on or off<br/>Reader, 212 to 848 kbit/s:<br/>🔵 bits ○<br/>Card: 🔵 bits"]
         f1["<b>FeliCa</b><br/>212 and 424 kbit/s<br/>Both sides: 🔵 bits"]
         i1["<b>Innovatron, type B’</b><br/>Reader: 🟣 on or off<br/>Card: – not decoded"]
@@ -403,7 +403,9 @@ The verdict says what to change, such as a card that is too strong. `-v` has a l
 - A direction of the clock needs a difference of about 32 ppm and an answer of 256 bytes, it has to move by more than a sample.
 - The analysis takes the signal in blocks as it comes (`client/src/hfsignal.h`). Live, there is no raw signal to feed it with, see the table above.
 
-`tools/pm5_sniff_sim/test_signal.py` tests it with recordings from the signal generator.
+`tools/pm5_sniff_sim/test_signal.py` tests it with recordings from the signal generator. The analysis also ran on a PC, as a program of
+its own, over real recordings at two readers: 58 with and without a phone, and 143 with and without plain cards, these after the fixes they led to
+as well. Pending: the command straight after `hf sniff` on a PM5.
 
 ## Live capture
 
