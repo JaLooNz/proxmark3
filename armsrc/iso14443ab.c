@@ -314,6 +314,8 @@ static void sniff14ab_select(uint8_t type) {
     if (type != s_ab.type) {
         s_ab.type = type;
         s_ab.switches++;
+        // half a character of a type B card would go on when type B comes back
+        sniff14ab_hbr_b_reset(&s_ab.tx);
     }
     s_ab.tag_active = false;
     Demod14aReset();
@@ -686,10 +688,14 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
             a->learned++;
         }
         const uint32_t on = SOFT(n - 7) + SOFT(n - 6) + SOFT(n - 5) + SOFT(n - 4);
+        // this runs for every slot of a silence: what is the case most of the time comes first
+        if (on < 4 * 45) {
+            return false;
+        }
         const uint32_t off = SOFT(n - 3) + SOFT(n - 2) + SOFT(n - 1) + v;
         const uint32_t before = SOFT(n - 8) + SOFT(n - 9);
         // a 0 follows with its second half on, a 1 with its first: slot n may be either edge
-        if (on < 4 * 45 || on < 6 * a->noise || 2 * off > on || 4 * before > on) {
+        if (on < 6 * a->noise || 2 * off > on || 4 * before > on) {
             return false;
         }
         // the grid: the first slot can be the tail of an edge, then the one after the fourth holds the rest of it
@@ -1093,6 +1099,8 @@ int SniffIso14443ab(bool felica, bool live) {
         switch_off();
         return PM3_EIO;
     }
+    // the decoders fall behind now and then, the buffer is there for that at its end as well
+    FPGA_SSC_DMA_RX_Loop();
 
     const sniff_live_source_t source = {
         .signal = sniff14ab_signal,
@@ -1108,6 +1116,7 @@ int SniffIso14443ab(bool felica, bool live) {
     // nothing is printed before the live frames are out
     const char *why = "";
     uint16_t *upTo = dma->buf;
+    int most_behind = 0;
     uint32_t start = GetTickCount();
     LED_A_ON();
 
@@ -1140,6 +1149,7 @@ int SniffIso14443ab(bool felica, bool live) {
             SniffLiveLost();
         }
         upTo++;
+        most_behind = MAX(most_behind, behind_by);
 
         if (s_ab.nego_set) {
             s_ab.nego_set = false;
@@ -1153,7 +1163,7 @@ int SniffIso14443ab(bool felica, bool live) {
             upTo = dma->buf;
 
             if (FPGA_SSC_DMA_RX_Done()) {
-                FPGA_SSC_DMA_RX_Refresh_Repeat(dma->buf, DMA_BUFFER_SIZE);
+                FPGA_SSC_DMA_RX_Done_Clear();
                 WDT_HIT();
 
                 // USB only while neither side is mid-frame
@@ -1215,6 +1225,8 @@ int SniffIso14443ab(bool felica, bool live) {
     if (s_ab.fragments) {
         Dbprintf("  Card fragments......... %u ( noise before an answer, EMD )", s_ab.fragments);
     }
+    // near all of it: words were lost, the times are too short and frames are broken
+    Dbprintf("  Buffer used............ " _YELLOW_("%d") " of %d words", most_behind, DMA_BUFFER_SIZE);
     Dbprintf("  Type switches.......... %u", s_ab.switches);
     Dbprintf("  Ignored reader frames.. %u", s_ab.ignored);
     Dbprintf("  Trace length........... " _YELLOW_("%u"), BigBuf_get_traceLen());
