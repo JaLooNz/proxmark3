@@ -57,11 +57,12 @@ def cc(source, out, *args):
 
 
 class Device(threading.Thread):
-    """answers like a PM5. wire: sent during a live sniff, wait: the sniff runs until the client stops it"""
+    """answers like a PM5. wire: sent during a live sniff, wait: the sniff runs until the client stops it.
+    pace: seconds between two packets, sent over and over until the client stops it, 10 s at most"""
 
-    def __init__(self, caps, wire, wait=False, old=False):
+    def __init__(self, caps, wire, wait=False, old=False, pace=0):
         super().__init__(daemon=True)
-        self.caps, self.wire, self.wait, self.old = caps, wire, wait, old
+        self.caps, self.wire, self.wait, self.old, self.pace = caps, wire, wait, old, pace
         self.server = socket.create_server(('127.0.0.1', 0))
         self.port = self.server.getsockname()[1]
         self.stopped = False
@@ -77,6 +78,20 @@ class Device(threading.Thread):
         _, n, cmd = struct.unpack('<IHH', head)
         return cmd, self.f.read((n & 0x7FFF) + 2)[:-2]
 
+    def busy(self):
+        """True if the client stopped it"""
+        packets, at = [], 0
+        while at < len(self.wire):
+            end = at + struct.unpack_from('<H', self.wire, at + 4)[0] % 0x8000 + 12
+            packets.append(self.wire[at:end])
+            at = end
+        for seq in range(int(10 / self.pace)):
+            p = packets[seq % len(packets)]
+            self.c.sendall(p[:10] + struct.pack('<I', seq) + p[14:])
+            if select.select([self.c], [], [], self.pace)[0]:
+                return self.command()[0] == 0x0118
+        return False
+
     def run(self):
         try:
             self.c, _ = self.server.accept()
@@ -90,7 +105,9 @@ class Device(threading.Thread):
                 elif cmd == 0x0112:
                     self.reply(cmd, self.caps)
                 elif cmd == 0x1424:
-                    if d and d[0] & 2 and not self.old:
+                    if self.pace:
+                        self.stopped = self.busy()
+                    elif d and d[0] & 2 and not self.old:
                         for i in range(0, len(self.wire), 64):
                             self.c.sendall(self.wire[i : i + 64])
                     if self.wait:
@@ -317,6 +334,10 @@ int main(void) {
         dev = Device(caps, one, wait=True)
         text, ended = client(dev, 'hf abc sniff --live', d, enter=2)
         result('Enter stops it', ended and dev.stopped and 'Done!' in text)
+        # a busy reader: never 50 ms without a packet
+        dev = Device(caps, one, pace=0.02)
+        text, ended = client(dev, 'hf abc sniff --live', d, enter=2)
+        result('Enter stops it, never a pause', ended and dev.stopped and len(lines(text)) >= n and 'missing' not in text)
         text, ended = client(Device(caps, one, wait=True), 'hf abc sniff --live', d, gone=2)
         result('the device goes away', ended and 'Sniffing failed' in text and 'Done!' not in text)
         text, _ = client(Device(caps, one, old=True), 'hf abc sniff --live', d)
