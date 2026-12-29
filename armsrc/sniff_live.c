@@ -45,6 +45,7 @@
 #define DELAY_AIR_MS    100     // a frame costs more there
 #define MOVE_MAX        2048    // bytes that move to the start of the memory at once, some microseconds
 #define STUCK_MS        500     // at the end: the host takes nothing any more
+#define GONE_MS         5000    // during the sniff: a client that runs takes a packet at once, even if its console is frozen
 #define STUCK_AIR_MS    (BWM_FC_IDLE_RESET_MS + 3500)   // it goes on after lost acknowledgements, the module gives up after 3 s
 
 typedef struct {
@@ -70,6 +71,7 @@ static struct {
     uint32_t seq;
     uint32_t lost;
     uint32_t last;          // time of the last packet
+    uint32_t taken;         // USB: when the host last took something, or could
     bool restarted;         // the memory does not have all of the trace
 } s_live;
 
@@ -118,6 +120,7 @@ static void packet(uint32_t len) {
 
     s_live.sent += len;
     s_live.last = GetTickCount();
+    s_live.taken = s_live.last;
 }
 
 static uint8_t byte_at(uint32_t i) {
@@ -152,6 +155,7 @@ static bool send_usb(void) {
     }
     s_live.loaded = false;
     s_live.at += n;
+    s_live.taken = GetTickCount();
     return true;
 }
 
@@ -227,6 +231,10 @@ bool SniffLiveStart(uint16_t cmd, const sniff_live_source_t *source) {
 
 void SniffLivePump(void) {
     pump(false);
+}
+
+bool SniffLiveHostGone(void) {
+    return s_live.air == false && s_live.at < s_live.end && GetTickCountDelta(s_live.taken) > GONE_MS;
 }
 
 void SniffLiveLost(void) {
