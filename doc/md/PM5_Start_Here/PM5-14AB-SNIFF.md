@@ -87,7 +87,7 @@ the pull requests 11, 13, 15 and 16, which are not merged yet:
 | The same with the decoder loop in RAM as well | 32 of 32 commands, 32 of 32 answers. Losses of about 1 ms were still reported, also without a payment |
 | The same phone after it was moved, its signal at the limits of the ADC | none of its answers logged as one, in 7 transactions. Pull request 21 is for that |
 
-The loop in RAM and a change for the short losses are not in this firmware yet either. Tested in simulation only: the change for the short losses,
+The loop in RAM and a change for the short losses are pull request 24, not merged yet either. Tested in simulation only: the change for the short losses,
 and 21 with a signal at the limits of the ADC.
 
 Pending, not tested on a device:
