@@ -302,9 +302,10 @@ Such a record has a time stamp, no duration, no data and one byte where the pari
 `include/pm3_cmd.h`). A field that is there from the start gives none. `trace export` passes over them. Older clients list
 them as `<empty trace - possible error>`. The live view leaves them out between polling commands, `--all` shows them.
 
-Measured with one PM5 at one reader: 30 V with the field, not less than 23 V in its frames, 0.56 to 0.59 V without it and spikes of
+Voltages measured with one PM5 at one reader: 30 V with the field, not less than 23 V in its frames, 0.56 to 0.59 V without it and spikes of
 0.75 to 0.85 V. How many spikes there are while a reader polls was not measured, nor a weak field.
-**The detection with these limits is tested in simulation only**, with fields from 1.3 to 30 V, off for 5.1 ms and more: with a spike in one
+At a second reader without a card the detection found all three off periods of each round, 5.1 to 5.4 ms, as in the raw signal.
+**A weak field and a reader further away are tested in simulation only**, with fields from 1.3 to 30 V, off for 5.1 ms and more: with a spike in one
 of four samples no change is missed or made up. The version before it missed most of the off periods on that PM5.
 
 `tools/pm5_sniff_sim/test_live.py` tests both ends without a device: the sender against a host that is slow, stalls or
