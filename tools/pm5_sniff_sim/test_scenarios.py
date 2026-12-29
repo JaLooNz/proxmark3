@@ -54,14 +54,20 @@ TESTS = [
     ('strong reader, polling, off 13.4 ms', 'polling', -110, dict(STRONG, **EVENING), 0, 100, 0),
     ('polling, off 7.5 ms', 'polling', 40, dict(NORMAL, **DAY), 0, 100, 0),
     ('polling, off 13.4 ms', 'polling', 40, dict(NORMAL, **EVENING), 0, 100, 0),
-    ('strong reader, type A, late answers', 'pay_a', -110, dict(STRONG, **LATE_A), 0, 95, 5),
-    ('the same, strongest card', 'pay_a', -170, dict(STRONG, **LATE_A), 0, 90, 8),
-    ('the same, weakest card', 'pay_a', -15, dict(STRONG, **LATE_A), 0, 90, 8),
+    ('strong reader, type A, late answers', 'pay_a', -110, dict(STRONG, **LATE_A), 0, 100, 0),
+    ('the same, strongest card', 'pay_a', -170, dict(STRONG, **LATE_A), 0, 100, 0),
+    ('the same, weakest card', 'pay_a', -15, dict(STRONG, **LATE_A), 0, 100, 0),
     ('strong reader, type B, late answers', 'pay_b', -15, dict(STRONG, **LATE_B), 0, 95, 2),
     ('PC/SC reader, polling', 'pcsc', 40, STRONG, 0, 100, 0),
-    ('strong type A card, late answers', 'pay_a', 60, dict(NORMAL, LATE=8), 0, 95, 5),
-    ('weak type A card, far reader', 'pay_a', 20, dict(FAR, LATE=3), 0, 55, 35),
+    ('strong type A card, late answers', 'pay_a', 60, dict(NORMAL, LATE=8), 0, 100, 0),
+    ('weak type A card, far reader', 'pay_a', 20, dict(FAR, LATE=3), 0, 95, 4),
     ('weak type B card, late answers', 'pay_b', 15, dict(NORMAL, LATE=8), 0, 95, 2),
+    # The recorded signal of a phone. Its bits have a slope in the silent half, and its clock is not that of the PM5: in a long answer
+    # the edges move through a whole slot of the decoder
+    ('phone, long answers', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=1, ppm=-62), 0, 100, 0),
+    ('phone, further away', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=0.4, ppm=62), 0, 100, 0),
+    ('type A card, slow subcarrier', 'pay_a', -110, dict(STRONG, LATE=8, REC=254, FADE=32), 0, 95, 3),
+    ('type A payment, noise', 'pay_a', -40, dict(STRONG, LATE=8, REC=254, noise=8), 0, 97, 3),
     ('card taken away, strong reader', 'removed', -110, STRONG, 0, 90, 10),
     ('card taken away', 'removed', 40, NORMAL, 0, 90, 10),
     # where their answers overlap nothing right can come out
@@ -128,7 +134,8 @@ def main():
             name, plan, level, signal, lost, share, false = t
             if a.match not in name:
                 continue
-            r = list(ex.map(session, [(a.testbench, plan, level, 1, 20 if s % 2 else -20, signal, s) for s in SEEDS]))
+            r = list(ex.map(session, [(a.testbench, plan, level, signal.get('noise', 1), signal.get('ppm', 20 if s % 2 else -20),
+                                  {k: v for k, v in signal.items() if k not in ('noise', 'ppm')}, s) for s in SEEDS]))
             cmd, ans = [[sum(x[k][i] for x in r) for i in (0, 1)] for k in (0, 1)]
             more = sum(x[2] for x in r)
             ok = cmd[1] - cmd[0] <= lost and 100 * ans[0] >= share * ans[1] and more <= false

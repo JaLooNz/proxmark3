@@ -56,6 +56,8 @@ MEASURED = dict(
     BMI=(0.08, 0.14, 1),    # not measured
 )
 CARD_A = dict(LATE=(1, 37), REC=(20, 254, 1))
+# the measured signal of a phone, weaker and stronger
+PHONE = dict(CARD_A, WAVE=(0.2, 1.2))
 CARD_B = dict(LATE=(1, 42), REC=(20, 254, 1))
 FIELD = dict(OFF=(7.1, 13.5), RISE=(0.01, 0.6))
 READER = dict(POLL=(7.2, 12.5), SILENT=(0.5, 60), ORDER=order('BbAa'))
@@ -72,12 +74,14 @@ DETUNED = dict(OTHER, G=(500, 1000), Q=(30, 40, 1), DT=(500, 900, 1))
 # name, plan, ranges, and what has to come through: commands and answers in percent at least, and frames that nobody sent, in percent
 # of the frames sent, at most
 TESTS = [
-    ('type A payment, as measured', 'pay_a', dict(MEASURED, **CARD_A), 100, 90, 6),
+    ('type A payment, as measured', 'pay_a', dict(MEASURED, **CARD_A), 100, 99, 1),
+    ('phone, as measured', 'pay_a', dict(MEASURED, **PHONE), 100, 99, 1),
+    ('phone, other signals', 'pay_a', dict(OTHER, **PHONE), 99, 97, 2),
     ('type B payment, as measured', 'pay_b', dict(MEASURED, **CARD_B), 100, 98, 1),
     ('polling, as measured', 'polling', dict(MEASURED, **FIELD, **READER), 100, 90, 1),
     ('PC/SC reader polling, as measured', 'pcsc', PCSC, 100, 80, 1),
     ('card taken away, as measured', 'removed', dict(MEASURED, **FIELD), 99, 90, 8),
-    ('type A payment, other signals', 'pay_a', dict(OTHER, **CARD_A), 99, 88, 8),
+    ('type A payment, other signals', 'pay_a', dict(OTHER, **CARD_A), 99, 97, 2),
     ('type B payment, other signals', 'pay_b', dict(OTHER, **CARD_B), 99, 95, 2),
     ('polling, other signals', 'polling', dict(OTHER, **OTHER_FIELD, **OTHER_READER), 99, 85, 2),
     ('card taken away, other signals', 'removed', dict(OTHER, **OTHER_FIELD), 99, 88, 8),
