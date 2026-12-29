@@ -777,6 +777,7 @@ SRCS =  mifare/aiddesfire.c \
         pla.c \
         cmdhfabc.c \
         snifflive.c \
+        hfsignal.c \
         cmdhf14b.c \
         cmdhf15.c \
         cmdhfaliro.c \
