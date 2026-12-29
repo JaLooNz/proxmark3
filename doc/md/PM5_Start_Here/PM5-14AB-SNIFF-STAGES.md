@@ -153,14 +153,16 @@ flowchart TB
         b4["Learns the noise,<br/>waits for a start bit"]
         d4["<b>✕ dropped, silent</b><br/>🟢 Answers too weak<br/>for it ▲ (13) ○"]
         b5["Manchester decoding:<br/>compares the halves<br/>of a 🔵 bit"]
-        d5["<b>✕ dropped, silent</b><br/>🔵 Strength of each bit,<br/>signal in both halves<br/>after the 8th byte<br/>▲ (20)"]
+        d5["<b>✕ dropped, silent</b><br/>🔵 Each bit’s strength (live:<br/>the sums stay), signal<br/>in both halves after<br/>the 8th byte ▲ (20)"]
         b6["Follows the clock,<br/>bytes and parity,<br/>ends without subcarrier"]
         d6["<b>✕ dropped, counted</b><br/>🟢 Pieces of 1 to 3 bits,<br/>mostly noise"]
+        b7["Live: adds up strength,<br/>what is left after a bit,<br/>how far the bits move ○"]
     end
-    x2(["🟢 <b>Frames</b><br/>bytes, start, length<br/>and parity"])
+    x2(["🟢 <b>Frames</b><br/>bytes, start, length<br/>and parity<br/>live: and those sums ○"])
     subgraph g3 ["&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<b>PC client</b>"]
-        b7["Checks CRC and parity"]
-        b8["Names some answers"]
+        b8["Checks CRC and parity"]
+        b9["Names some answers"]
+        b10["Live: tells level, clock<br/>and what is left after a<br/>bit, report at the end ○"]
     end
     x3(["🟢 <b>Lines in the list</b><br/>errors are marked,<br/>the status of an 🟤 APDU"])
     key["<b>Key</b><br/>🟣 Signal, such as<br/>▇▇▁▇▇▇▇▁▇<br/>🔵 Bits, such as<br/>0100 0000<br/>🟢 Frames, such as<br/>02 00 B0 … 18<br/>🟤 APDUs, such as<br/>00 B0 00 00 04<br/>✕ dropped on the way,<br/>red dashed border<br/>silent: nothing tells you<br/>counted: the summary<br/>at the end tells how many<br/>○ not tried with a card<br/>on a PM5 yet<br/>▲ (13) comes with open<br/>pull request 13,<br/>not merged<br/>▲ (20) comes with open<br/>pull request 20,<br/>not merged<br/>▲ (21) comes with open<br/>pull request 21,<br/>not merged<br/>cycle: of the 13.56 MHz"]
@@ -181,11 +183,13 @@ flowchart TB
     b5 ==> b6
     d5 ~~~ b6
     b6 -.-> d6
-    b6 ==> x2
-    d6 ~~~ x2
-    x2 ==> b7
-    b7 ==> b8
-    b8 ==> x3
+    b6 ==> b7
+    d6 ~~~ b7
+    b7 ==> x2
+    x2 ==> b8
+    b8 ==> b9
+    b9 ==> b10
+    b10 ==> x3
     x3 ~~~ key
 
     classDef signal fill:#ddd6fe,stroke:#6d28d9,stroke-width:2px,color:#111
@@ -198,13 +202,13 @@ flowchart TB
     classDef key fill:#fff,stroke:#64748b,color:#111,text-align:left
     class x0,x1 signal
     class g1,g2,g3 box
-    class b1,b2,b3,b4,b5,b6,b7,b8 block
+    class b1,b2,b3,b4,b5,b6,b7,b8,b9,b10 block
     class d1,d2 dsignal
     class d4,d6 dframes
     class d5 dbits
     class x2,x3 frames
     class key key
-    linkStyle 0,2,5,7,8,10,13,16,18,19,20 stroke:#64748b
+    linkStyle 0,2,5,7,8,10,13,16,18,19,20,21,22 stroke:#64748b
     linkStyle 1,4,9,12,15 stroke:#b91c1c
 ```
 
@@ -449,11 +453,11 @@ flowchart TB
     x2(["🟣 <b>Signal as samples</b><br/>sent afterwards, USB<br/>1.2 MB/s at most"])
     subgraph g3 ["&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<b>PC client</b>"]
         b4["Shows and saves it"]
-        b5["hf abc signal ▲ (22):<br/>finds frames, measures<br/>levels, times, clock,<br/>🟠 field off times"]
+        b5["hf abc signal:<br/>finds frames, measures<br/>levels, times, clock,<br/>🟠 field off times"]
         d5["<b>✕ dropped</b><br/>🟢 Their bytes, on purpose:<br/>only numbers printed"]
     end
     x3(["🟣 <b>Report</b><br/>card, reader, verdict"])
-    key["<b>Key</b><br/>🟠 RF field, such as<br/>on, off 5 ms, on<br/>🟣 Signal, such as<br/>▇▇▁▇▇▇▇▁▇<br/>🟢 Frames, such as<br/>02 00 B0 … 18<br/>✕ dropped on the way,<br/>red dashed border<br/>▲ (22) comes with open<br/>pull request 22,<br/>not merged<br/>cycle: of the 13.56 MHz"]
+    key["<b>Key</b><br/>🟠 RF field, such as<br/>on, off 5 ms, on<br/>🟣 Signal, such as<br/>▇▇▁▇▇▇▇▁▇<br/>🟢 Frames, such as<br/>02 00 B0 … 18<br/>✕ dropped on the way,<br/>red dashed border<br/>cycle: of the 13.56 MHz"]
 
     x0 ==> b1
     b1 -.-> d1
@@ -546,14 +550,14 @@ flowchart TB
 | 🟠 RF field | Off for less than 0.4 ms | firmware, `SniffFieldWatch()` | a limit, 16 readings of 20 us | no | |
 | 🟠 RF field | Many off times of 5 to 13 ms between polls | firmware, it measures only while no signal waits | loss | no | 11 |
 | 🟠 RF field | Off for less than 0.5 s while a reader polls | client, live, `tell_field()` | yes, that is no news | the count at the end has them | |
-| 🟣 Signal | Level and wave shape, only edges, strengths and bits go on | FPGA, all types | yes, the link and the ARM could not take it | no. The level of a card is measured apart, the summary has it | 22 measures a recording |
+| 🟣 Signal | Level and wave shape, only edges, strengths and bits go on | FPGA, all types | yes, the link and the ARM could not take it | no. The level of a card is measured apart, the summary has it. `hf abc signal` measures a recording | |
 | 🟣 Signal | Steps under a quarter of the largest one lately, ringing after an edge | FPGA, `hi_iso14443ab` | yes, but the edges of a reader that gets much weaker can go with them | no | |
 | 🟣 Signal | What a type A card sends while the reader seems to send | FPGA, `hi_iso14443ab_demod` | yes. A loss when a card at the limit of the ADC is taken for the reader | *Signal too strong* tells of a reader at the limit, not of this | 21 |
 | 🟣 Signal | Cards of a type that is not selected, all cards before the first poll | FPGA, `hi_iso14443ab` | yes, one card side for all | no | |
 | 🟣 Signal | 7 of 8 samples, 2 of 10 bits, all but 0.22 s | `hf sniff`, FPGA and `HfSniff()` | a limit of link and memory | no | |
 | 🟣 🔵 Words of the FPGA | What comes while the ARM is behind | `SniffIso14443ab()` | loss | no | 16: none lost without a card, and it counts and tells what is lost. With a phone long answers were still lost |
 | 🟣 🔵 Words of the FPGA | A few at a change of the bit rate, the times are put right | `SniffIso14443ab()` | a side effect | no | |
-| 🔵 Bits | How clear a bit was | ARM for type A at 106, `sniff14ab_soft_slot()`, else FPGA | yes | no | |
+| 🔵 Bits | How clear a bit was | ARM for type A at 106, `sniff14ab_soft_slot()`, else FPGA | yes | type A at 106, live: their sums, as what is left after a bit | |
 | 🔵 Bits | Signal in both halves of a type A bit, a sign of two cards | `sniff14ab_soft_slot()` | after the 8th byte, yes | the first 8 bytes: collisions are counted and shown | 20: only where two cards can answer |
 | 🟢 Frames | Type A answers that do not stand out of the noise | `sniff14ab_soft_slot()` | loss | *Type A card too weak*, if others came through | 13 |
 | 🟢 Frames | Type A pieces of 1 to 3 bits, type B pieces without a whole byte | `sniff14ab_soft_slot()`, `sniff14ab_word_hbr()` | yes, noise before an answer | counted, *Card fragments* | |
@@ -565,5 +569,5 @@ flowchart TB
 | 🟢 Frames | Bytes after the 256th of a type A or B frame | all decoders | a limit | no | |
 | 🟢 Frames | All after the memory is full | `LogTrace()` | loss | *Trace full*, the sniff stops. Live it goes on, lost frames are counted and warned of | |
 | 🟢 Frames | Polls without an answer, live | client, `sniff_live_print()` | yes | their number is shown. The trace has them, `--all` shows them | |
-| 🟢 Frames | The bytes of a recording | client, `hf abc signal` | yes, a recording can hold card data | the help says so | 22 |
+| 🟢 Frames | The bytes of a recording | client, `hf abc signal` | yes, a recording can hold card data | the help says so | |
 | 🟢 Frames | Block number, CID, NAD and CRC, repeated blocks, blocks with a wrong CRC | `trace export` and ProxView, only when they join APDUs | yes | no. The frames are still in the trace | |

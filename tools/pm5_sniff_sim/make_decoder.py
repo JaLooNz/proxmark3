@@ -112,6 +112,11 @@ miller = cut(
 )
 parts.append(re.sub(r'\bDemod\b', 'DemA', re.sub(r'\bUart\b', 'UartA', miller)))
 end = '// for the live frames' if '// for the live frames' in iso14443ab else 'int SniffIso14443ab('
+if 'sniff_card_t' in iso14443ab:
+    with open(os.path.join(root, 'include', 'pm3_cmd.h')) as f:
+        packets = f.read()
+    stop = packets.index('} PACKED sniff_card_t;')
+    parts.append(packets[packets.rindex('typedef struct', 0, stop) : stop] + '} sniff_card_t;\n')
 parts.append(cut(iso14443ab, '#define SNIFF14AB_NONE', end))
 
 if fast:
@@ -128,6 +133,9 @@ signal = ''
 if 'waits_pinned' in iso14443ab:
     signal = ('fprintf(stderr, "at the rail %u of %u, level A %u B %u\\n", s_ab.waits_pinned, s_ab.waits, '
               's_ab.lv_cnt[0] ? s_ab.lv_sum[0] / s_ab.lv_cnt[0] : 0, s_ab.lv_cnt[1] ? s_ab.lv_sum[1] / s_ab.lv_cnt[1] : 0);')
+if 'sniff_card_t' in iso14443ab:
+    signal += ('fprintf(stderr, "card: answers %u, on %u, off %u, clock %d in %u bits\\n", s_ab.card.answers, s_ab.card.on, s_ab.card.off, '
+               's_ab.card.clock, s_ab.card.clock_bits);')
 parts.append('''
 static uint8_t cur(void) {
     return "-ABC"[s_ab.type == SNIFF14AB_A ? 1 : s_ab.type == SNIFF14AB_B ? 2 : s_ab.type == SNIFF14AB_NONE ? 0 : 3];

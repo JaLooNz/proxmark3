@@ -104,7 +104,7 @@ flowchart LR
         f3["🟢 Checks frames<br/>No APDUs"]
         i3["🟢 Checks and<br/>names the poll"]
         p3["🟢 ▲ Names<br/>the poll (15)"]
-        r3["🟣 Picture,<br/>▲ report (22)"]
+        r3["🟣 Picture,<br/>report"]
     end
     w1 ~~~ w2 ==> w3
     a1 ==> a2 ==> a3
@@ -138,7 +138,7 @@ FeliCa needs `hf abc sniff`, `hf 14ab sniff` has A and B only. Live frames go ov
 
 | | FPGA | ARM firmware | Client on the PC | What decides it |
 |---|---|---|---|---|
-| Raw signal, `hf sniff` | A sample of 8 bits every 8 carrier cycles, 1.695 MB/s | Fills its memory, about 0.22 s, then sends it | Shows and saves it, `hf abc signal` measures it (new) | USB full speed carries 1.2 MB/s at most, so no live raw signal |
+| Raw signal, `hf sniff` | A sample of 8 bits every 8 carrier cycles, 1.695 MB/s | Fills its memory, about 0.22 s, then sends it | Shows and saves it, `hf abc signal` measures it | USB full speed carries 1.2 MB/s at most, so no live raw signal |
 | Reader, type A and B | Finds pauses and edges, slices them to bits | Puts frames together | Names the commands | Edges need every carrier cycle |
 | Card, type A at 106 kbit/s | Strength of the subcarrier, 4 values a bit half | Decides the bits, follows the clock of the card | | A wrong threshold in the FPGA could not be repaired later |
 | Card, type B, and type A above 106 kbit/s | Demodulates to bits | Puts frames together | | One bit lasts 16 cycles at 848 kbit/s |
@@ -151,7 +151,7 @@ FeliCa needs `hf abc sniff`, `hf 14ab sniff` has A and B only. Live frames go ov
 | APDUs, type A and B | | | The list names the APDU in a first block, type A only. `trace export` and ProxView join the blocks | They need whole frames only, no speed |
 | Trace, live frames | | Keeps the trace, sends it by USB, BLE or Wi-Fi | Prints, saves, tells what was lost | The ARM has 4.7 us for a word of the FPGA, sending comes second |
 | CSV and XML | | | `trace export` | Not urgent, and the PC has the memory for it |
-| Card and reader characteristics, verdict | | | `hf abc signal`, from a raw recording (new) | Details need the raw signal. Live, the ARM can send only what it measures while it decodes (planned) |
+| Card and reader characteristics, verdict | | Live, type A card: adds up what it measures while it decodes | Live: tells changes, a report at the end. `hf abc signal`: details, from a raw recording | Details need the raw signal, which can not come live |
 
 In open pull requests: RF OFF / ON in the trace (11), type A answers in noise (13), Innovatron and PicoPass polls (15), no loss while the ARM is behind (16),
 type A bits by their stronger half (20), a card at the limit of the ADC (21).
@@ -418,7 +418,8 @@ The verdict says what to change, such as a card that is too strong. `-v` has a l
   read across that, by the shape of their bits. A weak one can be missed, and one of type B can seem to begin late.
 - A recording with another sampling rate than that of `hf sniff` gets a warning and no verdict. So does one with mostly commands above 106 kbit/s.
 - A direction of the clock needs a difference of about 32 ppm and an answer of 256 bytes, it has to move by more than a sample.
-- The analysis takes the signal in blocks as it comes (`client/src/hfsignal.h`). Live, there is no raw signal to feed it with, see the table above.
+- The analysis takes the signal in blocks as it comes (`client/src/hfsignal.h`). Live, there is no raw signal to feed it with. `hf abc sniff --live` tells what the
+  decoder measures instead, see [Live capture](#live-capture).
 
 `tools/pm5_sniff_sim/test_signal.py` tests it with recordings from the signal generator. The analysis also ran on a PC, as a program of
 its own, over real recordings at two readers: 58 with and without a phone, and 143 with and without plain cards, these after the fixes they led to
@@ -435,6 +436,10 @@ and `trace export -1 -t abc` work on them. A sniff may be longer than the memory
 - *Signal too strong* and *Type A card too weak* come up while it runs, so the antenna can be moved until they
   are taken back. Too strong: at the limit of the ADC in 1 of 5 places for an answer. Too weak: less than 5 ADC steps.
 - The field of the reader: when it comes and goes. What it does between polling commands is left out.
+- *Type A card: level 20 ADC steps, 23 % left after a bit* comes up when there is a card, and again when its level changes by half or what is left by 10 %.
+  *Clock difference: about 70 ppm, the reader is slower* comes once, when it is clear.
+- When the sniff ends there is a report of the card and the reader: frames, times to an answer, levels, what is left after a bit, places at the limit of the ADC,
+  the clock difference, and whether the signal was fine.
 - `-f <file>` writes each frame to a `.trace` file as it comes. It has all of them even if the client or the
   device goes away. `trace load` reads it.
 - `--us` shows the times in microseconds.
@@ -459,6 +464,11 @@ a card the same commands came with and without `--live`. Pending: the same compa
   is not seen. The limits are from the driver's scale. On a PM5 they are **not good enough yet**: at a reader that turns its field off for 7 to 13 ms
   once a round most of that was missed. The sensor is read only when the decoders are idle, and without a field it has spikes above 0.7 V. With the
   field it reads about 30 V. A summary comes at the end of every sniff.
+- What the decoder measures of a type A card at 106 kbit/s stands behind the changes of the field, `sniff_card_t`, as sums since the start. The clock comes
+  from how often the bits of an answer had to be moved by a slot of 16 cycles after its 32nd byte. It takes about 2 kB in long answers. In simulation it told 52 to 71 with
+  clocks 62 ppm apart, and 0 to 6 with equal ones. With a phone at the limits of the ADC, which takes PR 21, that is 43 to 101 and 4 to 15. So less than 35 is not
+  told, and `hf abc signal` is the one to measure it with.
+  The percentage left after a bit is on another scale than that of `hf abc signal`. Tested in simulation, not used on a PM5 yet.
 - After 316 s the 32 bit time stamps start over. The list shows that, `trace export` counts on.
 
 `tools/pm5_sniff_sim/test_live.py` tests both ends without a device: the sender against a host that is slow, stalls or

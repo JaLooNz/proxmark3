@@ -116,7 +116,8 @@ these are in `doc/md/PM5_Start_Here/`:
 Update them when a stage, block, input, output, rate or card type changes, and when
 something is dropped, no longer dropped, or now told to the user. Marks:
 
-- ▲ `(15)`: only in open PR 15. Add it with your PR, remove it once that is merged.
+- ▲ `(15)`: only in open PR 15. Remove it once that is merged. What your own PR brings
+  gets no mark, it is on master together with the diagram.
 - ○: not tried with a card on a PM5. Remove it only after such a run.
 - ✕ dropped: always with the word, red dashed border, in the colour of what is dropped.
 - – not decoded: heard, but there is no decoder. Grey dotted border, never ✕.

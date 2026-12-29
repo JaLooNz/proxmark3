@@ -35,7 +35,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..', '..')
-CLIENT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, 'client', 'proxmark3')
+CLIENT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1] != '-v' else os.path.join(ROOT, 'client', 'proxmark3')
 bad = 0
 
 
@@ -209,9 +209,10 @@ def main():
         host, trace = os.path.join(d, 'host'), os.path.join(d, 'sim.trace')
         header = read('include', 'pm3_cmd.h')
         types = 'typedef struct { uint16_t crc; } PACKED PacketResponseNGPostamble;\n'
-        for name in ('PacketResponseNGPreamble', 'sniff_signal_t', 'sniff_live_t', 'tracelog_hdr_t'):
+        for name in ('PacketResponseNGPreamble', 'sniff_signal_t', 'sniff_live_t', 'sniff_card_t', 'tracelog_hdr_t'):
             end = header.index('} PACKED %s;' % name)
             types += header[header.rindex('typedef struct', 0, end) : end] + '} PACKED %s;\n' % name
+        types += re.search(r'#define SNIFF_CARD_MAGIC.*\n', header)[0]
         source = re.search(r'typedef struct.*?sniff_live_source_t;\n', read('armsrc', 'sniff_live.h'), re.S)[0]
         source += re.sub(r'#include "[^"]*"\n', '', read('armsrc', 'sniff_live.c'))
         cc(read('tools', 'pm5_sniff_sim', 'live_host.c').replace('//TYPES', types).replace('//SOURCE', source), host)
@@ -268,10 +269,10 @@ int main(void) {
         )
         subprocess.run([os.path.join(build, 'testbench'), '1181'], cwd=d, capture_output=True)
 
-        def wire(repeat, stall=0, records=trace, signal=(100, 0, 20), more=0):
+        def wire(repeat, stall=0, records=trace, signal=(100, 0, 20), more=0, card=()):
             out = os.path.join(d, 'wire')
             lost = subprocess.run(
-                [host, records, out, str(repeat), str(stall), *map(str, signal), str(more)], capture_output=True, text=True
+                [host, records, out, str(repeat), str(stall), *map(str, signal), str(more), *map(str, card)], capture_output=True, text=True
             ).stdout
             with open(out, 'rb') as f:
                 return f.read(), int(lost)
@@ -328,6 +329,42 @@ int main(void) {
             result(name, words in text if words else 'too' not in text)
         text, _ = client(Device(caps, wire(1, more=3)[0]), 'hf abc sniff --live; hf abc list -1', d)
         result('reader field is told', 'Reader field is on' in text and 'mV' not in text and len(lines(text)) == 2 * n)
+
+        # a card's signal, behind the field and alone: answers, sums of the halves, slots the bits moved in so many bits
+        for name, more, card, words in (
+            ('card is told, reader slower', 3, (20, 1000, 200, 16, 32000), ('level 20 ADC steps, 20 % left', 'about 60 ppm, the reader is slower', 'field is on')),
+            ('reader faster', 0, (20, 1000, 50, -16, 32000), ('20 ADC steps, 5 % left', 'about 60 ppm, the reader is faster')),
+            ('no clear clock', 0, (20, 1000, 50, 3, 32000), ('none that is clear',)),
+            ('too few long answers', 0, (20, 1000, 50, 5, 9000), ('not known',)),
+        ):
+            text, _ = client(Device(caps, wire(1, more=more, card=card)[0]), 'hf abc sniff --live', d)
+            result(name, all(x in text for x in words) and 'Signal is fine' in text and len(lines(text)) == n and text.count(' ppm') in (0, 2))
+        text, _ = client(Device(caps, one), 'hf abc sniff --live', d)
+        counts = tuple(sum(who in x for x in lines(text)) for who in ('Rdr', 'Tag'))
+        result('report without card figures', '%d commands, %d answers' % counts in text and 'Left after' not in text)
+
+        # the same from the decoder: a simulated card, 62 ppm off
+        jobs = []
+        for seed in range(1, 9):
+            at = os.path.join(d, 's%d' % seed)
+            os.mkdir(at)
+            env = dict(os.environ, G='20000', AC='27', REC='254', LATE='4', TIME='3000')
+            script = '%s %d 62 -60 1 pay_a && %s 1181' % (os.path.join(build, 'signal_gen'), seed, os.path.join(build, 'testbench'))
+            jobs.append((at, subprocess.Popen(script, shell=True, cwd=at, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)))
+        records, sums = b'', [0] * 5
+        for at, job in jobs:
+            m = re.search(r'answers (\d+), on (\d+), off (\d+), clock (-?\d+) in (\d+)', job.communicate()[1])
+            sums = [a + int(b) for a, b in zip(sums, m.groups())]
+            with open(os.path.join(at, 'sim.trace'), 'rb') as f:
+                records += f.read()
+        with open(poll, 'wb') as f:
+            f.write(records)
+        text, _ = client(Device(caps, wire(1, records=poll, card=sums)[0]), 'hf abc sniff --live', d)
+        ppm = re.search(r'Clock difference: about (\d+) ppm, the reader is slower', text)
+        result('from the decoder, a card', ppm and 40 <= int(ppm[1]) <= 90, '%s ppm, %d answers' % (ppm and ppm[1], sums[0]))
+        if '-v' in sys.argv:
+            print(text)
+
         text, _ = client(Device(caps, one), 'hf abc sniff -f ' + file, d)
         result('--file without --live', 'This needs' in text)
 

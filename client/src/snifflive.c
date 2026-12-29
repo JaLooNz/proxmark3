@@ -34,6 +34,10 @@
 #define STATUS_MS   250     // between two updates of the count of polling commands
 #define FIELD_MS    500     // a reader that polls may turn its field off in between, that is no news
 #define PLACES      5       // for an answer, before the signal is judged
+#define ANSWERS     5       // before the card is told
+#define LEFT_STEP   10      // percent, a change that is told
+#define CLOCK_BITS  16000   // 8 answers of 256 bytes, less can not tell the clock: the bits move in steps of 16 carrier periods
+#define CLOCK_CLEAR 35      // ppm. A card at the limit of the ADC makes an error of 15 to 40
 
 // from the communication thread to the one that prints
 static struct {
@@ -49,6 +53,11 @@ static struct {
     uint32_t waits_seen;
     uint32_t pinned_seen;
     uint8_t level[2];       // the latest
+    uint8_t level_min[2];
+    uint8_t level_max[2];
+    sniff_card_t card;      // the latest
+    uint64_t on;            // its sums, without an end
+    uint64_t off;
     bool field;             // of the reader
     uint64_t field_at;      // when it came or went
     uint8_t *data;
@@ -79,12 +88,14 @@ void sniff_live_packet(const PacketResponseNG *resp) {
         for (uint8_t i = 0; i < 2; i++) {
             if (h.signal.level[i]) {
                 gs_live.level[i] = h.signal.level[i];
+                gs_live.level_min[i] = gs_live.level_min[i] ? MIN(gs_live.level_min[i], h.signal.level[i]) : h.signal.level[i];
+                gs_live.level_max[i] = MAX(gs_live.level_max[i], h.signal.level[i]);
             }
         }
 
         // changes of the field behind the records, from a firmware that watches it
         const uint8_t *more = resp->data.asBytes + sizeof(h) + h.len;
-        const uint32_t more_len = resp->length - sizeof(h) - h.len;
+        uint32_t more_len = resp->length - sizeof(h) - h.len;
         sniff_field_t f;
         if (more_len > sizeof(f)) {
             memcpy(&f, more, sizeof(f));
@@ -96,7 +107,17 @@ void sniff_live_packet(const PacketResponseNG *resp) {
                     gs_live.field_at = msclock();
                 }
                 gs_live.field = on;
+                more += sizeof(f) + f.count * sizeof(c);
+                more_len -= sizeof(f) + f.count * sizeof(c);
             }
+        }
+        // and what it measured of a card
+        sniff_card_t card;
+        if (more_len >= sizeof(card) && more[0] == SNIFF_CARD_MAGIC) {
+            memcpy(&card, more, sizeof(card));
+            gs_live.on += (uint32_t)(card.on - gs_live.card.on);
+            gs_live.off += (uint32_t)(card.off - gs_live.card.off);
+            gs_live.card = card;
         }
 
         if (gs_live.len + h.len > gs_live.size) {
@@ -149,6 +170,11 @@ int sniff_live_start(sniff_live_state_t *s, uint8_t protocol, const sniff_live_o
     gs_live.waits_seen = 0;
     gs_live.pinned_seen = 0;
     memset(gs_live.level, 0, sizeof(gs_live.level));
+    memset(gs_live.level_min, 0, sizeof(gs_live.level_min));
+    memset(gs_live.level_max, 0, sizeof(gs_live.level_max));
+    memset(&gs_live.card, 0, sizeof(gs_live.card));
+    gs_live.on = 0;
+    gs_live.off = 0;
     gs_live.field = false;
     gs_live.field_at = 0;
     gs_live.len = 0;
@@ -238,6 +264,108 @@ static void tell_field(sniff_live_state_t *s, bool on, uint64_t at) {
     s->field = on;
 }
 
+// ppm, up: the reader is slower than we are
+static int clock_ppm(const sniff_card_t *card) {
+    return (card->clock_bits < CLOCK_BITS) ? 0 : (int)(card->clock * (16 * 1e6 / 128) / card->clock_bits);
+}
+
+static void print_clock(const char *head, int ppm) {
+    // not more digits than it is good for
+    PrintAndLogEx(INFO, "%s" _YELLOW_("about %d ppm") ", the reader is %s", head, (abs(ppm) + 5) / 10 * 10, ppm > 0 ? "slower" : "faster");
+}
+
+// A type A card when it comes and when its signal changes, the clock once
+static void tell_card(sniff_live_state_t *s, uint8_t level, const sniff_card_t *card, uint64_t on, uint64_t off) {
+    if (level && card->answers - s->card_seen >= ANSWERS && on > s->on_seen) {
+        const uint8_t left = MIN(100, 100 * (off - s->off_seen) / (on - s->on_seen));
+        s->card_seen = card->answers;
+        s->on_seen = on;
+        s->off_seen = off;
+        // half as much again, or it would come up all the time
+        const bool moved = 2 * level >= 3 * s->level_told + 2 || 3 * level + 2 <= 2 * s->level_told;
+        if (moved || abs(left - s->left_told) >= LEFT_STEP) {
+            tell_polls(s, true);
+            PrintAndLogEx(INFO, "Type A card: level " _YELLOW_("%u") " ADC steps, " _YELLOW_("%u %%") " left after a bit", level, left);
+            s->level_told = level;
+            s->left_told = left;
+        }
+    }
+    const int ppm = clock_ppm(card);
+    if (s->clock_told == false && abs(ppm) >= CLOCK_CLEAR) {
+        tell_polls(s, true);
+        print_clock("Clock difference: ", ppm);
+        s->clock_told = true;
+    }
+}
+
+static void count_frame(sniff_live_state_t *s, const tracelog_hdr_t *hdr) {
+    if (hdr->isResponse == false) {
+        s->commands++;
+        s->command_end = hdr->timestamp + hdr->duration;
+        // the duration of a longer one does not fit
+        s->command_open = hdr->duration < 0xFFFF;
+        return;
+    }
+    s->answers++;
+    const uint32_t after = hdr->timestamp - s->command_end;
+    if (s->command_open && after < 0x80000000) {
+        s->after_min = s->after_max ? MIN(s->after_min, after) : after;
+        s->after_max = MAX(s->after_max, after);
+    }
+    s->command_open = false;
+}
+
+static void print_report(const sniff_live_state_t *s) {
+    if (s->commands + s->answers == 0) {
+        return;
+    }
+    PrintAndLogEx(NORMAL, "");
+    PrintAndLogEx(INFO, "--- " _CYAN_("Card and reader") " ---");
+    PrintAndLogEx(INFO, "Frames................. %u commands, %u answers", s->commands, s->answers);
+    if (s->after_max) {
+        PrintAndLogEx(INFO, "Answers after.......... %.0f to %.0f us", s->after_min / 13.56, s->after_max / 13.56);
+    }
+    bool weak = false;
+    for (uint8_t i = 0; i < 2; i++) {
+        if (gs_live.level_max[i]) {
+            PrintAndLogEx(INFO, "Type %c card, level..... %u to %u ADC steps ( weak is below %u )", 'A' + i, gs_live.level_min[i], gs_live.level_max[i], SNIFF_LEVEL_WEAK);
+            weak |= gs_live.level_min[i] < SNIFF_LEVEL_WEAK;
+        }
+    }
+    if (gs_live.on) {
+        PrintAndLogEx(INFO, "Left after a bit....... %u %% ( type A, 0 is a clean recovery )", (uint32_t)(100 * gs_live.off / gs_live.on));
+    }
+    if (gs_live.waits) {
+        PrintAndLogEx(INFO, "At the ADC's limit..... %u of %u places for an answer", gs_live.pinned, gs_live.waits);
+    }
+    const int ppm = clock_ppm(&gs_live.card);
+    const bool drift = abs(ppm) >= CLOCK_CLEAR;
+    if (drift) {
+        print_clock("Clock difference....... ", ppm);
+    } else if (gs_live.card.clock_bits >= CLOCK_BITS) {
+        PrintAndLogEx(INFO, "Clock difference....... none that is clear");
+    } else {
+        PrintAndLogEx(INFO, "Clock difference....... not known, it takes about 2 kB in long type A answers");
+    }
+
+    const bool strong = gs_live.pinned && gs_live.pinned * 5 >= gs_live.waits;
+    if (strong) {
+        PrintAndLogEx(WARNING, _YELLOW_("Signal too strong") ", move the antenna away from the reader");
+    }
+    if (weak) {
+        PrintAndLogEx(WARNING, _YELLOW_("Card too weak") " at times, move the antenna closer to it");
+    }
+    if (s->answers == 0) {
+        PrintAndLogEx(WARNING, _YELLOW_("No card seen"));
+    } else if (strong == false && weak == false) {
+        PrintAndLogEx(SUCCESS, "Signal is " _GREEN_("fine"));
+    }
+    if (drift) {
+        PrintAndLogEx(INFO, "Long answers move against our clock, the decoder follows them");
+    }
+    PrintAndLogEx(HINT, "Hint: `" _YELLOW_("hf sniff; hf abc signal") "` tells more, from a recording of 0.2 s");
+}
+
 int sniff_live_print(sniff_live_state_t *s) {
     pthread_mutex_lock(&gs_live.mutex);
     const uint32_t missing = gs_live.missing;
@@ -252,6 +380,9 @@ int sniff_live_print(sniff_live_state_t *s) {
     }
     uint8_t level[2];
     memcpy(level, gs_live.level, sizeof(level));
+    const sniff_card_t card = gs_live.card;
+    const uint64_t on = gs_live.on;
+    const uint64_t off = gs_live.off;
     const bool field = gs_live.field;
     const uint64_t field_at = gs_live.field_at;
     bool ok = (gs_live.no_memory == false);
@@ -285,6 +416,7 @@ int sniff_live_print(sniff_live_state_t *s) {
     uint32_t next;
     const tracelog_hdr_t *hdr;
     while (lines && (hdr = GetTraceRecord(s->at, &next)) != NULL) {
+        count_frame(s, hdr);
         if (s->opt.all == false && is_poll(hdr, s->held || s->polls)) {
             // the one before had no answer
             drop_held(s);
@@ -307,6 +439,8 @@ int sniff_live_print(sniff_live_state_t *s) {
     tell_polls(s, false);
     tell_signal(s, waits, pinned, level);
     if (lines) {
+        // behind the frames it is from
+        tell_card(s, level[0], &card, on, off);
         tell_field(s, field, field_at);
     }
     return (lines == 0) ? 1 : 0;
@@ -340,6 +474,8 @@ void sniff_live_end(sniff_live_state_t *s, bool ok, const char *group) {
     if (s->lost || s->missing) {
         PrintAndLogEx(WARNING, "Not all is here: " _RED_("%u") " frames and " _RED_("%u") " packets lost", s->lost, s->missing);
     }
+    // no more packets are taken
+    print_report(s);
     if (ok) {
         PrintAndLogEx(INFO, "Done!");
     }
