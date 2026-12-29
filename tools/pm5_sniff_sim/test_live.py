@@ -151,9 +151,9 @@ def lines(text):
     return [x for x in text.split('\n') if re.match(r'\s+\d* +\|\s+\d* +\| ?(Rdr|Tag|   )', x)]
 
 
-def record(t, response, data):
+def record(t, response, data, duration=1000):
     parity = bytes(sum((bin(x).count('1') + 1 & 1) << 7 - i for i, x in enumerate(data[k : k + 8])) for k in range(0, len(data), 8))
-    return struct.pack('<IHH', t, 1000, len(data) | response << 15) + data + parity
+    return struct.pack('<IHH', t, duration, len(data) | response << 15) + data + parity
 
 
 def bulk(rate, n=256):
@@ -191,6 +191,9 @@ def polling(rounds):
     for _ in range(rounds):
         for x in ('26', '500057cd', '05000071ff'):
             out, t = out + record(t, 0, bytes.fromhex(x)), t + 70000
+        # for PicoPass and Innovatron cards, as type B frames
+        for x in ('0a', '0c', '010b3f80a178'):
+            out, t = out + record(t, 0, bytes.fromhex(x), (22 + 5 * len(x)) * 128), t + 70000
     for x, y in (('26', '4400'), ('05000071ff', '50112233440000000033818180')):
         y = bytes.fromhex(y)
         if len(y) > 2:
@@ -308,9 +311,11 @@ int main(void) {
         data = wire(1, records=poll)[0]
         text, _ = client(Device(caps, data), 'hf abc sniff --live; hf abc list -1', d)
         x = lines(text)
-        result('unanswered polling is counted', '90 polling commands without' in text and len(x) == 4 + 94, '%d lines' % (len(x) - 94))
+        result('unanswered polling is counted', '180 polling commands without' in text and len(x) == 4 + 184, '%d lines' % (len(x) - 184))
+        names = [text.count(k) for k in ('ACTALL (PicoPass)', 'IDENTIFY (PicoPass)', 'APGEN (Innovatron)')]
+        result('PicoPass and Innovatron polls', names == [30, 30, 30], '%s' % names)
         text, _ = client(Device(caps, data), 'hf abc sniff --live --all', d)
-        result('--all shows it', len(lines(text)) == 94 and 'polling commands without' not in text)
+        result('--all shows it', len(lines(text)) == 184 and 'polling commands without' not in text)
         text, _ = client(Device(caps, data), 'hf abc sniff --live --us', d)
         result('--us', 'microseconds' in text)
 

@@ -165,6 +165,9 @@ static bool is_poll(const tracelog_hdr_t *hdr, bool after_poll) {
     if (hdr->isResponse) {
         return false;
     }
+    if (trace_other_poll(hdr)) {
+        return true;
+    }
     if (hdr->data_len == 1) {
         return d[0] == ISO14443A_CMD_REQA || d[0] == ISO14443A_CMD_WUPA;
     }

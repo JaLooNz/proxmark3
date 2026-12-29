@@ -35,6 +35,11 @@ is the stock one.
 | `armsrc/sniff_live.c`, `client/src/snifflive.c` | live capture |
 | `client/src/traceexport.c` | `trace export` |
 
+Readers may also poll for Innovatron (type B') and PicoPass / iCLASS cards. These polls are sent as type B frames: `APGEN (Innovatron)` is
+`01 0B 3F 80` and a CRC, `ACTALL (PicoPass)` and `IDENTIFY (PicoPass)` are the single bytes `0A` and `0C`, without a CRC. They are in the trace
+whatever the last polling command was, and do not switch the card side: answers to them are not supported. On a PM5 all of them
+came through at a PC/SC reader without a card, not tested with one.
+
 212, 424 and 848 kbit/s are followed for both types and in both directions: the firmware reads the rates
 out of the PPS or ATTRIB and sets them once the card confirmed them. A polling command ends them.
 

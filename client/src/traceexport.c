@@ -215,6 +215,22 @@ bool trace_is_felica(const uint8_t *frame, uint16_t len) {
     return len >= 4 && frame[0] == 0xB2 && frame[1] == 0x4D;
 }
 
+const char *trace_other_poll(const tracelog_hdr_t *hdr) {
+    const uint8_t *d = hdr->frame;
+    if (hdr->isResponse) {
+        return NULL;
+    }
+    // with SOF and EOF one byte of type B takes 32 etu, one of type A 10
+    if (hdr->data_len == 1 && hdr->duration > 20 * 128) {
+        return (d[0] == ICLASS_CMD_ACTALL) ? "ACTALL (PicoPass)" : (d[0] == ICLASS_CMD_READ_OR_IDENTIFY) ? "IDENTIFY (PicoPass)" : NULL;
+    }
+    if ((hdr->data_len == 5 || hdr->data_len == 6) && d[0] == ISO14443B_PRIME_VT_ADDR_DEFAULT && d[1] == ISO14443B_PRIME_CMD_APGEN &&
+            check_crc(CRC_14443_B, d, hdr->data_len)) {
+        return "APGEN (Innovatron)";
+    }
+    return NULL;
+}
+
 int trace_parse_frames(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, xframe_t **out, size_t *count) {
 
     size_t cap = 256, n = 0;
@@ -281,6 +297,21 @@ int trace_parse_frames(const uint8_t *trace, uint32_t trace_len, uint8_t protoco
             last_cmd[0] = 0;
             n++;
             continue;
+        }
+
+        // for other cards, sent as type B: what comes before and after goes on
+        if (protocol == PROTO_14443AB || protocol == PROTO_ABC) {
+            const char *other = trace_other_poll(hdr);
+            if (other) {
+                x->other = true;
+                x->type_b = true;
+                x->start = (wraps + hdr->timestamp) * 4;
+                x->end = x->start + (uint64_t)hdr->duration * 4;
+                snprintf(x->name, sizeof(x->name), "%s", other);
+                last_cmd[0] = 0;
+                n++;
+                continue;
+            }
         }
 
         // 7 bits and the start and end of communication are 1056 cycles or less, a byte is 1200

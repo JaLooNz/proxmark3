@@ -483,6 +483,16 @@ static bool sniff14ab_is_poll_b(const uint8_t *d, int len) {
     return (len > 2) && (d[0] == ISO14443B_REQB || d[0] == ECP_HEADER) && check_crc(CRC_14443_B, d, len);
 }
 
+// Polls for cards that are neither type A nor B, sent as type B frames: Innovatron APGEN (type B'), PicoPass ACTALL
+// and IDENTIFY. The last two are one byte without a CRC
+static bool sniff14ab_is_poll_other(const uint8_t *d, uint16_t len) {
+    if (len == 1) {
+        return d[0] == ICLASS_CMD_ACTALL || d[0] == ICLASS_CMD_READ_OR_IDENTIFY;
+    }
+    return (len == 5 || len == 6) && d[0] == ISO14443B_PRIME_VT_ADDR_DEFAULT && d[1] == ISO14443B_PRIME_CMD_APGEN &&
+           check_crc(CRC_14443_B, d, len);
+}
+
 // a type B reader sample, half: which of the two in the word. Returns false when the trace is full
 // A type B frame of the reader began, with a whole SOF: its characters look like an ACK / NAK of a card
 static RAMFUNC bool sniff14ab_no_ack(uint16_t len) {
@@ -503,7 +513,9 @@ static RAMFUNC bool sniff14ab_reader_b(uint8_t bit, uint32_t half) {
     }
 
     sniff14ab_guess_wrong(u->output, u->len, SNIFF14AB_B);
-    if (s_ab.type == SNIFF14AB_B && s_ab.tag_active == false && s_ab.rate_rdr == 0) {
+    // the other polls do not switch the card side, it stays with the last one of type A or B
+    const bool selected = (s_ab.type == SNIFF14AB_B) || sniff14ab_is_poll_other(u->output, u->len);
+    if (selected && s_ab.tag_active == false && s_ab.rate_rdr == 0) {
         res = LogTrace(u->output, u->len, u->start * (SNIFF14AB_WORD / 2), t * (SNIFF14AB_WORD / 2), NULL, true);
         s_ab.frames_b++;
         sniff14ab_nego_reader(u->output, u->len, SNIFF14AB_B);

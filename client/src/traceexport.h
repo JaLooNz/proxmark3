@@ -21,6 +21,7 @@
 #define TRACEEXPORT_H__
 
 #include "common.h"
+#include "pm3_cmd.h"
 
 #define TRACE_EXPORT_CSV     0x01   // <name>.csv
 #define TRACE_EXPORT_STAT    0x02   // stat_<name>.csv
@@ -35,6 +36,7 @@ typedef struct {
     uint8_t bits;           // of a short frame, else 0
     bool type_b;
     bool felica;            // from the sync code on, type_b is false then
+    bool other;             // a poll for PicoPass or Innovatron cards, type_b is true then
     bool response;
     bool long_frame;        // the trace has no duration for it, the end is estimated for 106 kbit/s
     uint64_t start;         // in quarters of a carrier cycle
@@ -45,6 +47,9 @@ typedef struct {
 // a FeliCa frame in a trace that has ISO14443 as well. No ISO14443 frame of 4 bytes or more starts so:
 // B2 is an R(NAK) block, that has its CRC and nothing else
 bool trace_is_felica(const uint8_t *frame, uint16_t len);
+
+// A reader's poll for cards that are neither type A nor B, in a trace of the combined sniffer: its name, else NULL
+const char *trace_other_poll(const tracelog_hdr_t *hdr);
 
 // the frames of a trace, the caller frees them. They point into the trace
 int trace_parse_frames(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, xframe_t **out, size_t *count);

@@ -69,6 +69,10 @@ STUBS = r'''#include <stdint.h>
 #define ISO14443A_CMD_WUPA 0x52
 #define ECP_HEADER 0x6A
 #define ISO14443B_REQB 5
+#define ISO14443B_PRIME_VT_ADDR_DEFAULT 0x01
+#define ISO14443B_PRIME_CMD_APGEN 0x0B
+#define ICLASS_CMD_ACTALL 0xA
+#define ICLASS_CMD_READ_OR_IDENTIFY 0xC
 #define CRC_14443_A 0
 #define CRC_14443_B 1
 typedef int CrcType_t;

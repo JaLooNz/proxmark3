@@ -663,6 +663,10 @@ static bool is_14a_timeslot_frame(const tracelog_hdr_t *hdr, uint8_t *frame, uin
 static uint8_t gs_14ab_protocol = ISO_14443A;
 
 static uint8_t trace_14ab_protocol(const tracelog_hdr_t *hdr, uint8_t *frame, uint16_t data_len) {
+    // sent as type B, but the card side stays with the last type
+    if (trace_other_poll(hdr)) {
+        return ISO_14443B;
+    }
     if (hdr->isResponse == false) {
         if (data_len == 1 && hdr->duration < ISO14A_SHORT_FRAME_DURATION && (frame[0] == ISO14443A_CMD_REQA || frame[0] == ISO14443A_CMD_WUPA)) {
             gs_14ab_protocol = ISO_14443A;
@@ -703,6 +707,11 @@ static uint32_t printTraceLine(uint32_t tracepos, uint32_t traceLen, uint8_t *tr
                       traceLen
                      );
         return traceLen;
+    }
+
+    const char *other_poll = NULL;
+    if (protocol == PROTO_14443AB || protocol == PROTO_ABC) {
+        other_poll = trace_other_poll(hdr);
     }
 
     if (protocol == PROTO_14443AB) {
@@ -1088,7 +1097,11 @@ static uint32_t printTraceLine(uint32_t tracepos, uint32_t traceLen, uint8_t *tr
             }
             break;
         case ISO_14443B:
-            annotateIso14443b(explanation, sizeof(explanation), frame, data_len, hdr->isResponse);
+            if (other_poll) {
+                snprintf(explanation, sizeof(explanation), "%s", other_poll);
+            } else {
+                annotateIso14443b(explanation, sizeof(explanation), frame, data_len, hdr->isResponse);
+            }
             break;
         case PROTO_CALYPSO:
             annotateCalypso(explanation, sizeof(explanation), frame, data_len, hdr->isResponse);
