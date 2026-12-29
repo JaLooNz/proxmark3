@@ -70,6 +70,7 @@
 #define SLOW_LEFT       0.25        // of the swing, left at the end of a bit's silent half
 #define NEAR_LIMIT      112         // the sniffer's FPGA image wants the pauses of a strong reader above this
 #define FRAME_MAX       50.0        // ms, no answer takes that long, not even one of 256 bytes at 106 kbit/s
+#define FLAT_LONG       50.0        // ms, a reader that polls has its field off for less
 #define RATE_NEEDS      3           // commands before their timing is judged
 #define CLOCK_DRIFT     8.0         // cycles in an answer of 256 bytes, half a period of the subcarrier
 
@@ -510,7 +511,7 @@ static void field_edge(hfsignal_t *s, bool up, uint64_t at) {
     if (up) {
         s->off = true;
         s->off_at = at;
-        // the recorder waits for a signal: when it begins with this, nobody knows what was before
+        // the recorder waits for a signal, and when it begins with this no command tells that there was a field before
         s->off_known = s->pieces || at >= OFF_MIN;
         return;
     }
@@ -923,7 +924,8 @@ static bool wrong_rate(const hfsignal_t *s) {
         good += p->step >= BIT - 3 && p->step <= BIT + 4;
         bad += (p->step >= 3 && p->step <= BIT / 2 + 3) || (p->step >= 2 * BIT - 4 && p->step <= 2 * BIT + 8);
     }
-    return bad >= RATE_NEEDS && good == 0;
+    // some look right by chance, where parts of two are taken for one
+    return bad >= RATE_NEEDS && bad > 3 * good;
 }
 
 bool hfsignal_end(hfsignal_t *s) {
@@ -936,6 +938,11 @@ bool hfsignal_end(hfsignal_t *s) {
     quiet_end(s);
     find_beat(s);
     join(s);
+    // as long as the others: the field was off there as well
+    if (s->off_time.n && s->flat > 0.9 * s->off_time.min && s->flat < 1.1 * s->off_time.max) {
+        stat_add(&s->off_time, s->flat);
+        s->flat = 0;
+    }
     return ok;
 }
 
@@ -1088,10 +1095,10 @@ static void print_reader(const hfsignal_t *s, double *v) {
             PrintAndLogEx(INFO, "From one to the next... %.1f to %.1f ms", s->off_round.min, s->off_round.max);
         }
     } else {
-        PrintAndLogEx(INFO, "Field off.............. not seen");
+        PrintAndLogEx(INFO, "Field off.............. not seen%s", (s->flat > 0) ? " after the start" : "");
     }
     if (s->flat > 0) {
-        PrintAndLogEx(INFO, "Flat at the start...... %.1f ms, the field was off or nothing was sent", s->flat);
+        PrintAndLogEx(INFO, "Flat at the start...... %.1f ms, %s", s->flat, (s->flat > FLAT_LONG) ? "the field was off or nothing was sent" : "the field was probably off");
     }
 }
 
@@ -1156,7 +1163,7 @@ void hfsignal_print(const hfsignal_t *s, bool verbose) {
     PrintAndLogEx(INFO, "--- " _CYAN_("Verdict") " ---");
     if (wrong_rate(s)) {
         PrintAndLogEx(WARNING, _YELLOW_("These times fit no reader at 106 kbit/s") ". `hf sniff` takes a sample every %u carrier cycles, this looks like", HFSIGNAL_CYCLES);
-        PrintAndLogEx(WARNING, "another sampling rate, or like frames at higher bit rates only. The numbers above can be wrong, no verdict");
+        PrintAndLogEx(WARNING, "another sampling rate, or like mostly frames at higher bit rates. The numbers above can be wrong, no verdict");
         return;
     }
     bool fine = true;

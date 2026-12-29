@@ -68,7 +68,16 @@ def record(folder, ppm, ripple, first, kind, r):
     if kind == 'spikes':
         adc += [adc[-1]] * 240000
     step = {'half the rate': 16, 'twice the rate': 4}.get(kind, 8)
-    v = [adc[i] / 4 + ripple * math.cos(2 * math.pi * hz * i / 13.56e6) for i in range(first, len(adc), step)]
+    take = range(first, len(adc), step)
+    if kind == 'half the rate, mixed':
+        # one command in six looks right, as in real recordings
+        with open(os.path.join(folder, 'truth.txt')) as f:
+            right = [(int(a) - 2000, int(z) + 2000) for w, a, z in map(str.split, f) if w == 'R'][::6]
+        take, i = [], first
+        while i < len(adc):
+            take.append(i)
+            i += 8 if any(a < i < z for a, z in right) else 16
+    v = [adc[i] / 4 + ripple * math.cos(2 * math.pi * hz * i / 13.56e6) for i in take]
     with open(os.path.join(folder, 'truth.txt')) as f:
         fake = disturb(v, [x.split() for x in f], kind, r)
     with open(os.path.join(folder, 'x.pm3'), 'w') as f:
@@ -87,7 +96,7 @@ def session(kind, seed):
     elif kind == 'phone at the limits':
         env['WAVE'] = '%.2f' % r.uniform(0.9, 1.1)
         env['SHAPE'] = str(r.choice((1, 2)))
-    elif kind in ('type A card', 'field comes back', 'slow end', 'half the rate', 'twice the rate'):
+    elif kind in ('type A card', 'field comes back', 'slow end', 'half the rate', 'twice the rate', 'half the rate, mixed'):
         level = -r.uniform(30, 90)
     elif kind == 'weak type A card':
         level = -r.uniform(9, 11)
@@ -171,7 +180,7 @@ def main():
     # answers that have to be found, in percent. A weak card does not show where the ADC takes its samples at the zero crossings of the
     # subcarrier. One of type B may begin late or be missed for that, it has no parity to tell what it is
     kinds = {'phone': 99, 'phone at the limits': 99, 'type A card': 99, 'weak type A card': 60, 'type B card': 95, 'no card': 0,
-             'field comes back': 99, 'slow end': 99, 'spikes': 95, 'type B in parts': 90, 'half the rate': 0, 'twice the rate': 0}
+             'field comes back': 99, 'slow end': 99, 'spikes': 95, 'type B in parts': 90, 'half the rate': 0, 'half the rate, mixed': 0, 'twice the rate': 0}
     if '"SHAPE"' not in GEN_SOURCE:
         print('this signal_gen has no measured phone, left out')
         kinds = {k: v for k, v in kinds.items() if not k.startswith('phone')}

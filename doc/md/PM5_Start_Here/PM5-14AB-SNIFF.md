@@ -390,7 +390,7 @@ hf abc signal -f myrecording -v
 | Parity right | answers of a type A card without a parity error |
 | Answers after | from the end of the command to the answer |
 | Pauses, command to command, field off | of the reader. An edge at the limit of the ADC has no depth that can be read |
-| Flat at the start | nothing came for so long at the begin of the recording. Whether the field was off or the reader silent can not be told |
+| Flat at the start | nothing came for so long after an edge at the very start. Up to 50 ms the field was probably off, no command before it proves that; a longer time can be a silent reader as well. It counts as field off if it is as long as the others in the recording |
 | Reader against ours | difference of the two clocks, from the slow wave it makes in the silence. Which one is slower comes from a long answer |
 
 The verdict says what to change, such as a card that is too strong. `-v` has a line for each frame, without its contents.
@@ -399,7 +399,7 @@ The verdict says what to change, such as a card that is too strong. `-v` has a l
 - There is no field strength in it, the signal is AC coupled.
 - There are two samples in a period of the subcarrier. Where both fall on its zero crossings it hardly shows, with 62 ppm every 9.5 ms. Type A answers are
   read across that, by the shape of their bits. A weak one can be missed, and one of type B can seem to begin late.
-- A recording with another sampling rate than that of `hf sniff` gets a warning and no verdict. So does one that has only commands above 106 kbit/s.
+- A recording with another sampling rate than that of `hf sniff` gets a warning and no verdict. So does one with mostly commands above 106 kbit/s.
 - A direction of the clock needs a difference of about 32 ppm and an answer of 256 bytes, it has to move by more than a sample.
 - The analysis takes the signal in blocks as it comes (`client/src/hfsignal.h`). Live, there is no raw signal to feed it with, see the table above.
 
