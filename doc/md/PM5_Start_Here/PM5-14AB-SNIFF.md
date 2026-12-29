@@ -46,7 +46,8 @@ preamble, in either polarity, and starts with the sync code B2 4D. While a frame
 decoders are off. A command has an even code and an answer an odd one, that is how the trace tells
 them apart. The time of a frame counts from 48 bits before the sync code; a longer preamble does not show.
 
-FeliCa was never tested with a card on a device. In simulation all frames came through at 212 and 424 kbit/s, 500 ppm off, with a modulation index of
+The polls of a reader came through at both rates on a PM5, see below. A FeliCa card was never tried on a device.
+In simulation all frames came through at 212 and 424 kbit/s, 500 ppm off, with a modulation index of
 8 to 30 %, an approaching card and power steps, also in sessions that change between A, B and FeliCa.
 Frames are lost with a card at the edge of the ADC's resolution and with an antenna of a high Q, see the table below.
 
@@ -73,12 +74,28 @@ Both are in.
 
 *Complete* is with a right CRC. The distances were not measured.
 
+A second reader, a PC/SC reader uTrust 4700 F that polls for FeliCa, Innovatron and PicoPass too, on 2026-12-28 and 29. These runs had the changes of
+the pull requests 11, 13, 15 and 16, which are not merged yet:
+
+| Test | Result |
+|---|---|
+| No card, 3 runs of 9 s with each of two compilers | no command lost, no broken frame, no false card frame. All FeliCa polls came, at 212 and at 424 kbit/s |
+| No card, times the field is off | three a round, 5.1 to 5.4 ms, as in the raw signal |
+| No card, live view with all polls, 3 runs of about 12 s | the same commands as without it |
+| A phone with a test payment card, type A, 16 transactions with 4 versions of the decoder | 128 of 128 commands, but only 58 of 128 answers right. The long ones had wrong bits, pull request 20 is for that. The buffer almost certainly ran over as well, how much was lost and which frames that cost is not known |
+| The same phone at a similar place, 4 transactions with the changes of 20 and a count of lost words | 32 of 32 commands, 11 of 32 answers. None of those that could be compared was wrong, but none of the 12 longest came: the processor is too slow for them, the summary tells of lost data |
+| The same with the decoder loop in RAM as well | 32 of 32 commands, 32 of 32 answers. Losses of about 1 ms were still reported, also without a payment |
+| The same phone after it was moved, its signal at the limits of the ADC | none of its answers logged as one, in 7 transactions. Pull request 21 is for that |
+
+The loop in RAM and a change for the short losses are not in this firmware yet either. Tested in simulation only: the change for the short losses,
+and 21 with a signal at the limits of the ADC.
+
 Pending, not tested on a device:
 
-- both cards close to the reader with the firmware as it is now
-- other readers and cards, and more than one PM5
-- 212, 424 and 848 kbit/s
-- FeliCa with a card. The reader sent no FeliCa polling that was seen
+- both cards close to the reader with the firmware as it is now, and any plain card at the second reader
+- more readers and cards, and more than one PM5
+- 212, 424 and 848 kbit/s with type A and B
+- a FeliCa card
 - whether a card next to the idle PM5 is found each time after a sniff. The field of the PM5 is turned off then, which was not measured
 - how good the times and the limits of the signal messages are
 
@@ -268,8 +285,8 @@ and `trace export -1 -t abc` work on them. A sniff may be longer than the memory
   device goes away. `trace load` reads it.
 - `--us` shows the times in microseconds.
 
-Used on a PM5 at a reader, one capture with `--live` has a complete transaction of 11 commands and answers. Pending: whether the sender disturbs the
-capture. A sniff with and one without `--live` of the same reader have to give the same frames. BLE and Wi-Fi are tested without a device only.
+Used on a PM5 at a reader, one capture with `--live` has a complete transaction of 11 commands and answers. At a reader without
+a card the same commands came with and without `--live`. Pending: the same comparison with a card. BLE and Wi-Fi are tested without a device only.
 
 - `armsrc/sniff_live.c`: whenever the decoders have caught up with the FPGA one USB packet of 64 bytes goes out, if the
   endpoint is free, nothing waits. Records are sent once there is 1 kB of them or after 20 ms, with the level of the signal. When the memory is half
