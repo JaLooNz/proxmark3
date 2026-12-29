@@ -42,6 +42,8 @@
 //          type B (0.05), FeliCa (0.2)
 //   EM     noise of the card before its answer (EMD): 1 two bits, 2 two bytes, 3 random pieces, 4 one
 //          long piece. EG its distance to the answer (1280)
+//   FADE   time constant of the card's subcarrier in cycles, it does not start and stop at once (0)
+//   WAVE   type A card at 106 kbit/s: 1 is the measured signal of a phone, more is stronger. card_level does not count then (0)
 //   SOON, LATE  ms, how late the card answers in the plans pay_a and pay_b (a quarter of LATE, 8)
 //   REC    bytes, their records have a random length up to this (fixed lengths)
 //   POLL, OFF, SILENT  ms, of the plan polling: from one polling command to the next (10.5), the field is off (7.5) once a
@@ -187,7 +189,7 @@ static void subcarrier(double a, double z, int inv) {
         double c = (i / ratio - phase) / 16;
         c -= floor(c);
         double v = ((c < .5) ^ inv) ? mod : 0;
-        load[i] = superpose ? (load[i] > v ? load[i] : v) : v;  // where either card loads, the field dips
+        load[i] = (superpose && fabs(load[i]) > fabs(v)) ? load[i] : v;  // where either card loads, the field changes, up or down
     }
 }
 static int noise_kind = 0;
@@ -244,6 +246,44 @@ static void card_noise(int b) {
     }
     now += noise_gap;
 }
+// The answer of a phone at 106 kbit/s as the ADC had it, mean of 43 long answers at one reader. A sample every 2 cycles of a
+// bit, in steps of 8 bits from the idle level, for the bit before and this one: 00, 01, 10, 11
+static const double WAVE[4][64] = {
+    {
+        -12.2, -23.3, -30.9, -37.8, -40.1, -40.6, -40, -39, -37.6, -35.4, -33.2, -30.9, -29.2, -27.1, -25, -23,
+        -21.7, -19.9, -18.3, -16.9, -15.8, -14.4, -13.1, -12.2, -11.4, -10.3, -9.3, -8.6, -8.1, -7.3, -6.4, -6.1,
+        -5.2, 3.4, 26.3, 52.9, 65.9, 67.4, 53.5, 34.9, 20.3, 15.4, 27.9, 44.8, 53.8, 52.6, 37.5, 18.4,
+        3.9, -0.2, 12.8, 30.5, 40, 39.8, 25.5, 7.3, -6.4, -10, 3.8, 22.3, 32.6, 32.7, 18.8, 1.2,
+    },
+    {
+        -11.3, -15.1, -0.8, 17.2, 28.4, 28.8, 15, -1.9, -14.6, -18.2, -3.7, 14.6, 26, 26.5, 12.7, -3.9,
+        -16.5, -19.9, -5.5, 13.1, 24.5, 25.2, 11.3, -5.1, -17.6, -21, -6.5, 12.4, 23.8, 24.6, 10.7, -5.7,
+        -18.6, -29.9, -37.5, -43.5, -45.1, -45.5, -45.1, -43.5, -41.4, -39.2, -37.2, -34.5, -32.1, -29.9, -28.1, -25.8,
+        -23.9, -22.2, -20.8, -19, -17.5, -16.2, -15.2, -13.9, -12.6, -11.6, -11, -10.1, -9.1, -8.3, -8, -7.2,
+    },
+    {
+        -6.1, -5.5, -5.3, -4.7, -4.2, -3.7, -3.6, -3.3, -2.7, -2.4, -2.4, -2.1, -1.7, -1.4, -1.5, -1.2,
+        -0.9, -0.7, -0.8, -0.6, -0.3, -0.2, -0.4, -0.3, 0.1, 0.2, 0.1, 0.1, 0.4, 0.5, 0.3, 0.4,
+        1.1, 9, 31.5, 56.9, 70.3, 71.6, 56.7, 38.8, 24.4, 18.4, 30.6, 46.8, 56.3, 55, 38.9, 20.5,
+        6.5, 1.3, 14.3, 31.3, 41.6, 41.1, 25.9, 8.5, -4.7, -9.1, 4.6, 22.5, 33.4, 33.4, 18.7, 2,
+    },
+    {
+        -5.8, 3.9, 25.3, 50.1, 65.1, 65.8, 52.3, 36.5, 20.5, 15.3, 26.9, 43, 53.3, 51, 36.4, 20.1,
+        4.2, -0.3, 12.1, 28.8, 39.7, 38.4, 24.4, 9, -6, -9.8, 3.1, 20.6, 32.2, 31.4, 17.7, 2.9,
+        -12.2, -24.8, -32.2, -37.5, -40.3, -41.3, -41, -39.4, -38, -35.9, -34.2, -31.3, -29.6, -27.6, -25.8, -23.5,
+        -22, -20.5, -19.2, -17.2, -16.1, -14.9, -14.1, -12.5, -11.7, -10.8, -10.2, -8.9, -8.4, -7.8, -7.3, -6.2,
+    },
+};
+static double* direct;        // it goes to the ADC as it is, up is a weaker field
+static double wave = 0;       // how strong, 1 as measured
+static void wave_bit(double t, int before, int v, double len) {
+    const double* w = WAVE[before << 1 | v];
+    for (int i = (int)ceil(t * ratio); i < (t + len) * ratio && i < max_samples; i++) {
+        double x = (i / ratio - t) / 2;
+        int k = MIN((int)x, 62);
+        direct[i] = 4 * wave * (w[k] + (w[k + 1] - w[k]) * MIN(x - k, 1));
+    }
+}
 static double soon = 0, late = 0;  // ms, the card thinks for this long
 static void take_time(void) {
     late = env("LATE", 8);
@@ -268,14 +308,22 @@ static void card_a(const uint8_t* d, int n, int crc) {
     }
     phase = now;
     frame_start = now;
-    subcarrier(now, now + 64, 0);
+    int before = 1;             // the bit before
+    if (wave > 0) {
+        wave_bit(now, 1, 1, 128);
+    } else {
+        subcarrier(now, now + 64, 0);
+    }
     now += 128;
     for (int i = 0; i < n; i++) {
         int p = 1;
         for (int j = 0; j < 9; j++) {
             int v = j < 8 ? (f[i] >> j & 1) : p;
             p ^= v;
-            if (v) {
+            if (wave > 0) {
+                wave_bit(now, before, v, 128);
+                before = v;
+            } else if (v) {
                 subcarrier(now, now + 64, 0);
             } else {
                 subcarrier(now + 64, now + 128, 0);
@@ -289,6 +337,9 @@ static void card_a(const uint8_t* d, int n, int crc) {
             last ^= f[n - 1] >> j & 1;
         }
         frame_end = now - (last ? 0 : 64);
+        if (wave > 0 && !before) {
+            wave_bit(now, 0, 0, 64);    // the way back to the idle level
+        }
     }
     note("A C", f, n);
     now += 256;
@@ -1488,6 +1539,8 @@ int main(int c, char** v) {
     const char* pl = v[5];
     field = malloc(max_samples * 8);
     load = calloc(max_samples, 8);
+    direct = calloc(max_samples, 8);
+    wave = env("WAVE", 0);
     for (int i = 0; i < max_samples; i++) {
         field[i] = 1;
     }
@@ -1546,6 +1599,18 @@ int main(int c, char** v) {
         return 1;
     }
     double Q = env("Q", 12.6), detune = env("DT", 0) /* kHz off tune */, AC = env("AC", 150), bias = env("BIAS", 0);
+    const double fade = env("FADE", 0);
+    if (fade > 0) {
+        double e = 0;
+        int since = 1000;       // cycles without load, half a period of the subcarrier has none
+        for (int i = 0; i < M; i++) {
+            since = load[i] != 0 ? 0 : since + 1;
+            e += ((since <= 8) - e) / fade;
+            double c = (i / ratio - phase) / 16;
+            c -= floor(c);
+            load[i] = c < .5 ? mod * e : 0;
+        }
+    }
     double tau = Q / M_PI, dw = 2 * M_PI * detune / 13560.;  // in carrier cycles
     double zr = 1, zi = 0, l = 1;
     double cr = 1 / tau, k = sqrt(cr * cr + dw * dw) / cr;  // |steady state| = 1/k, normalised
@@ -1586,7 +1651,7 @@ int main(int c, char** v) {
         double x = sqrt(zr * zr + zi * zi) * k;
         l += (x - l) / AC;
         double nn = 4 * noise * ((rand() / (double)RAND_MAX + rand() / (double)RAND_MAX) - 1);
-        double a = 512 + bias + gain * (x - l) + nn;
+        double a = 512 + bias + gain * (x - l) - direct[i] + nn;
         int q = a < 0 ? 0 : a > 1023 ? 1023 : (int)a;
         fprintf(o, "%03x\n", 1023 - q);
     }

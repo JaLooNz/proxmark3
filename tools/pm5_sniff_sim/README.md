@@ -71,6 +71,9 @@ missed. `test_scenarios.py` has signals that show the same. Frames right of four
 | The strongest card there | 80 / **0** of 80 / 80 | 80 / **0** | 80 / 74 | 80 / 74 |
 | Weak type A card, pauses of the reader below the limit of the ADC | 80 / 54 of 80 / 80 | 80 / 54 | **65** / 60 | 80 / 63 |
 
+The phone (`WAVE`) lost a third of its answers before the decoder went by the stronger half of a bit: a 0 whose edges were not where the
+decoder looked for them had some signal in both halves and was taken for a 1, as if two cards had answered.
+
 `-t` runs the tests with the test bench of another version. The other scenarios, the field off without a strong reader, a card
 that is taken away and several cards, had no fault of their own, they are there to keep it that way.
 
@@ -89,6 +92,7 @@ have card data and are not here.
 | Level between frames | 20 to 96 ADC steps to the side of a strong field | `BIAS` |
 | Card, peak to peak | 12 to 151 steps of 8 bits | card level 14 to 175 |
 | Card, direction | it makes the field at the PM5 **stronger**: -102 at one side, +41 at the other | card level below 0 |
+| A phone as the card | 43 long answers, one waveform for each pair of bits, its clock 62 ppm off | `WAVE`, the waveform is in `signal_gen.c`, 0.2 to 1.2 times as strong |
 | Noise | 0.9 to 2.6 ADC steps, standard deviation | noise 0.5 to 1.6 |
 | Answers | type A up to 37 ms after the command, type B 42 ms | `LATE` |
 | Field off | payment reader 7.1 to 8.5 and 13.4 ms, PC/SC reader 5.1 and 5.4 ms | `OFF`, plan `pcsc` |

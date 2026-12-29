@@ -91,6 +91,9 @@ typedef struct {
     uint8_t par;
     uint16_t len;
     uint8_t rest;               // bits of an incomplete last byte
+    uint32_t need;              // four slots with less than this are no start bit
+    bool many;                  // the command was for all cards, two may answer at once
+    bool split;                 // it has a part of the UID that ends within a byte, the answer has the rest
     uint8_t *output;
     uint8_t *parity;
 } sniff14ab_soft_t;
@@ -481,6 +484,14 @@ static bool sniff14ab_is_poll_a(const tUart14a *ua) {
     return (ua->len > 2) && (ua->output[0] == ECP_HEADER) && check_crc(CRC_14443_A, ua->output, ua->len);
 }
 
+// do all cards answer to this? With other commands there is only one
+static bool sniff14ab_is_for_all(const tUart14a *ua) {
+    const uint8_t *d = ua->output;
+    return sniff14ab_is_poll_a(ua) ||
+           (ua->len > 1 && d[1] < 0x70 && (d[0] == ISO14443A_CMD_ANTICOLL_OR_SELECT ||
+                                           d[0] == ISO14443A_CMD_ANTICOLL_OR_SELECT_2 || d[0] == ISO14443A_CMD_ANTICOLL_OR_SELECT_3));
+}
+
 static bool sniff14ab_is_poll_b(const uint8_t *d, int len) {
     return (len > 2) && (d[0] == ISO14443B_REQB || d[0] == ECP_HEADER) && check_crc(CRC_14443_B, d, len);
 }
@@ -660,6 +671,13 @@ static void sniff14ab_soft_begin(uint32_t first) {
 
 #define SOFT(n) (a->ring[(n) & (SOFT_RING - 1)])
 
+// for the start bit, that has to be more than so many halves of the noise above it
+static void sniff14ab_soft_wait(uint32_t halves) {
+    sniff14ab_soft_t *a = &s_ab.sa;
+    a->state = 1;
+    a->need = MAX(4 * 45, a->noise + halves * a->noise / 2);
+}
+
 static inline __attribute__((always_inline)) uint32_t sniff14ab_over(uint32_t v, uint32_t noise) {
     return (v > noise) ? v - noise : 0;
 }
@@ -682,28 +700,27 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
         }
         if (++a->learned >= 46) {
             a->noise = a->noise * 4 / 21;
-            a->state = 1;
+            sniff14ab_soft_wait(3);
         }
         return false;
     }
 
     if (a->state == 1) {
         // the start bit: four slots with the subcarrier, then four without
-        if (a->learned < 0xFFF0) {
-            a->learned++;
+        // most answers come early, noise has more time to look like one later
+        if (a->learned < 256 && ++a->learned == 256) {
+            sniff14ab_soft_wait(6);
         }
         const uint32_t sum = SOFT(n - 7) + SOFT(n - 6) + SOFT(n - 5) + SOFT(n - 4);
         // this runs for every slot of a silence: what is the case most of the time comes first
-        if (sum < 4 * 45) {
+        if (sum < a->need) {
             return false;
         }
         const uint32_t on = sniff14ab_over(sum, a->noise);
-        const uint32_t off = sniff14ab_over(SOFT(n - 3) + SOFT(n - 2) + SOFT(n - 1) + v, a->noise);
+        const uint32_t off = sniff14ab_over(4 * (SOFT(n - 2) + SOFT(n - 1) + v) / 3, a->noise);
         const uint32_t before = sniff14ab_over(SOFT(n - 8) + SOFT(n - 9), a->noise / 2);
         // a 0 follows with its second half on, a 1 with its first: slot n may be either edge
-        // most answers come early, noise has more time to look like one later
-        const uint32_t least = ((a->learned < 256) ? 3 : 6) * a->noise / 2;
-        if (on < least || 2 * off > on || 4 * before > on) {
+        if (2 * off > on || 4 * before > on) {
             return false;
         }
         // the grid: the first slot can be the tail of an edge, then the one after the fourth holds the rest of it
@@ -728,7 +745,12 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
 
     if (3 * hi < a->level) {
         // no subcarrier in either half
-        a->state = 1;
+        sniff14ab_soft_wait((a->learned < 256) ? 3 : 6);
+        // what fades after the last bit of a frame can look like a 1 more
+        if (a->bits == 1 && a->len && a->split == false) {
+            a->bits = 0;
+            a->next -= 8;
+        }
         a->rest = a->bits;
         if (a->bits) {
             if (a->len < MAX_FRAME_SIZE) {
@@ -746,10 +768,16 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
         return frame;
     }
 
-    // both halves: two cards that differ here. A second card a third as strong still shows
-    const bool both = (3 * lo > 2 * hi);
-    const bool one = both || (h1 > h2);
-    if (both && a->bits < 8 && a->len < SNIFF14AB_COLL_BYTES) {
+    // Both halves: two cards that differ here, and in the middle of the halves as well. A second card a third as strong still
+    // shows. One card alone does it too, where its edges are not where they are looked for: then the stronger half counts
+    bool two = a->many && a->len < SNIFF14AB_COLL_BYTES && 3 * lo > 2 * hi;
+    if (two) {
+        const uint32_t low = MIN(MIN(SOFT(b + 1), SOFT(b + 2)), MIN(SOFT(b + 5), SOFT(b + 6)));
+        const uint32_t high = MAX(MAX(SOFT(b + 1), SOFT(b + 2)), MAX(SOFT(b + 5), SOFT(b + 6)));
+        two = 3 * low > high;
+    }
+    const bool one = two || (h1 > h2);
+    if (two && a->bits < 8) {
         s_ab.mask[a->len] |= (1 << a->bits);
     }
     a->level += ((int32_t)hi - a->level) / 8;
@@ -769,7 +797,7 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
     }
 
     // the edge in the middle of the bit: early when it shows in the slot before, late in the one after
-    if (both == false) {
+    if (two == false) {
         int32_t e = one ? (int32_t)SOFT(b + 2) - SOFT(b + 3) - SOFT(b + 4)
                     : (int32_t)SOFT(b + 3) + SOFT(b + 4) - SOFT(b + 5);
         // in parts of a slot, 64 is a whole one
@@ -931,6 +959,9 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
             if (sniff14ab_is_poll_a(ua)) {
                 sniff14ab_select(SNIFF14AB_A);
             }
+
+            s_ab.sa.many = sniff14ab_is_for_all(ua);
+            s_ab.sa.split = s_ab.sa.many && ua->len > 1 && (ua->output[1] & 0x07);
 
             sniff14ab_guess_wrong(ua->output, ua->len, SNIFF14AB_A);
             if (s_ab.type == SNIFF14AB_A && s_ab.tag_active == false && s_ab.rate_rdr == 0) {
