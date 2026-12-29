@@ -143,10 +143,19 @@ static void signal_(sniff_signal_t *s) {
 }
 // what goes behind the records: here the frames so far, a number each
 static uint32_t more_n, more_first;
+// and the measurements of a card, stream() only
+static sniff_card_t card;
 static uint32_t more_pending_(void) {
-    return more_n;
+    return more_n + card.answers;
 }
 static uint32_t more_take_(uint8_t *to, uint32_t max) {
+    if (card.answers) {
+        const uint32_t len = more_n ? 2 + 6 * more_n : 0;
+        card.magic = SNIFF_CARD_MAGIC;
+        memcpy(to + len, &card, sizeof(card));
+        card.answers = 0;
+        return (more_n ? more_take_(to, max) : 0) + sizeof(card);
+    }
     const uint32_t n = MIN(more_n, (max - 2) / 6);
     to[0] = 0x46;
     to[1] = n;
@@ -277,6 +286,7 @@ static int stress(void) {
     return bad;
 }
 static uint32_t c_more;
+static sniff_card_t c_card;
 static int stream(char** v) {
     speed = 20;
     wire = malloc(1 << 26);
@@ -290,6 +300,7 @@ static int stream(char** v) {
     tp = atoi(v[6]);
     tl_a = atoi(v[7]);
     more_n = c_more;
+    card = c_card;
     SniffLiveStart(0x1425, &source_);
     for (int r = 0; r < rep; r++) {
         for (int p = 0; p < n;) {
@@ -321,5 +332,8 @@ static int stream(char** v) {
 }
 int main(int c, char** v) {
     c_more = c > 8 ? atoi(v[8]) : 0;
+    if (c > 13) {
+        c_card = (sniff_card_t) {.answers = atoi(v[9]), .on = atoi(v[10]), .off = atoi(v[11]), .clock = atoi(v[12]), .clock_bits = atoi(v[13])};
+    }
     return c > 7 ? stream(v) : stress();
 }

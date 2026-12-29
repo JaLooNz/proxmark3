@@ -50,6 +50,19 @@ typedef struct {
     bool strong;            // the signal is told to be so
     bool weak[2];
     bool field;             // the reader's field is told to be on
+    // of the reader and the card, for the report at the end
+    uint32_t commands;
+    uint32_t answers;
+    uint32_t command_end;   // of the last one, if it can have an answer
+    bool command_open;
+    uint32_t after_min;     // carrier periods from a command to its answer
+    uint32_t after_max;
+    uint32_t card_seen;     // answers as the device measured them, when the card was last told
+    uint64_t on_seen;       // and its sums
+    uint64_t off_seen;
+    uint8_t level_told;     // 0 nothing told
+    uint8_t left_told;
+    bool clock_told;
 } sniff_live_state_t;
 
 // A packet of CMD_HF_ISO14443AB_LIVE. The communication thread calls it: whatever holds up the printing, a

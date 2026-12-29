@@ -163,6 +163,19 @@ typedef struct {
 #define SNIFF_FIELD_MAGIC       0x46
 #define SNIFF_FIELD_ON          0x8000
 
+// A type A card at 106 kbit/s as its answers were decoded, behind the changes of the field. All count from the start of the sniff,
+// what is new is the difference to the packet before
+typedef struct {
+    uint8_t magic;          // SNIFF_CARD_MAGIC
+    uint32_t answers;
+    uint32_t on;            // sums of the subcarrier in the half of a bit that has it, and in the other. They start over at 2^32
+    uint32_t off;
+    int32_t clock;          // how far the bits of long answers moved against our clock, in 16 carrier periods, up: the reader is slower
+    uint32_t clock_bits;    // in so many bits of 128 carrier periods
+} PACKED sniff_card_t;
+
+#define SNIFF_CARD_MAGIC        0x43
+
 // ADC steps, a card with less is too weak, answers get lost
 #define SNIFF_LEVEL_WEAK        5
 

@@ -76,6 +76,7 @@
 // cycles, 8 a bit. A bit is a 1 with the subcarrier in its first half, a 0 in the second:
 // the halves are weighed against each other, so the level of the signal does not matter.
 #define SOFT_RING 16
+#define SOFT_SETTLE 32          // bytes until all jumps of the bits come from the clocks, not from where the answer began
 typedef struct {
     uint16_t ring[SOFT_RING];   // amplitudes, newest at (slot - 1)
     uint32_t slot;              // slots so far
@@ -86,6 +87,9 @@ typedef struct {
     uint32_t start;             // the slot where the start bit began
     uint16_t level;             // running level of a modulated half
     int16_t drift;              // of the mid bit edge
+    int16_t moved;              // slots of 16 cycles the bits were moved by after SOFT_SETTLE bytes, up: they come later
+    uint32_t on;                // sums over the bits: the half with the subcarrier
+    uint32_t off;               // and the one without
     uint16_t bits;
     uint16_t shift;
     uint8_t par;
@@ -158,6 +162,8 @@ static struct {
     uint32_t lv_max[2];
     uint32_t lv_told[2];        // lv_cnt and lv_sum at the last live packet
     uint32_t lv_sum_told[2];
+    sniff_card_t card;          // type A card at 106 kbit/s, for the live frames
+    uint32_t card_told;         // its answers then
     uint8_t idle;               // words since the reader sent
     uint32_t waits;             // times a card could answer
     uint32_t waits_pinned;      // and the ADC was at its rail
@@ -653,6 +659,9 @@ static void sniff14ab_soft_begin(uint32_t first) {
     a->len = 0;
     a->rest = 0;
     a->drift = 0;
+    a->moved = 0;
+    a->on = 0;
+    a->off = 0;
     memset(s_ab.mask, 0, sizeof(s_ab.mask));
 }
 
@@ -763,11 +772,15 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
         a->drift += (e - a->drift) / 8;
         if (a->drift > 40) {
             a->next--;
+            a->moved -= (a->len >= SOFT_SETTLE);
             a->drift -= 64;
         } else if (a->drift < -40) {
             a->next++;
+            a->moved += (a->len >= SOFT_SETTLE);
             a->drift += 64;
         }
+        a->on += hi;
+        a->off += lo;
     }
     a->next += 8;
     return false;
@@ -962,6 +975,13 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
                 sniff14ab_store_collision(a->output, a->len, start);
                 res &= LogTrace(a->output, a->len, start, start + bits * 128 + 64 + 128, a->parity, false);
                 s_ab.frames_a++;
+                s_ab.card.answers++;
+                s_ab.card.on += a->on / 64;
+                s_ab.card.off += a->off / 64;
+                if (a->len > SOFT_SETTLE) {
+                    s_ab.card.clock += a->moved;
+                    s_ab.card.clock_bits += (a->len - SOFT_SETTLE) * 9;
+                }
                 sniff14ab_level_add(a->level / 7, 0);      // to the unit of the others, by simulation
                 sniff14ab_nego_card(a->output, a->len, SNIFF14AB_A);
             }
@@ -1037,6 +1057,23 @@ static void sniff14ab_signal(sniff_signal_t *s) {
     }
 }
 
+static uint32_t sniff14ab_more_pending(void) {
+    return SniffFieldPending() || s_ab.card.answers != s_ab.card_told;
+}
+
+// the field first: older clients look for nothing else
+static uint32_t sniff14ab_more_take(uint8_t *to, uint32_t max) {
+    const bool card = s_ab.card.answers != s_ab.card_told;
+    uint32_t len = SniffFieldTake(to, card ? max - sizeof(sniff_card_t) : max);
+    if (card) {
+        s_ab.card.magic = SNIFF_CARD_MAGIC;
+        memcpy(to + len, &s_ab.card, sizeof(sniff_card_t));
+        len += sizeof(sniff_card_t);
+        s_ab.card_told = s_ab.card.answers;
+    }
+    return len;
+}
+
 int SniffIso14443ab(bool felica, bool live) {
 
     LEDsoff();
@@ -1096,8 +1133,8 @@ int SniffIso14443ab(bool felica, bool live) {
 
     const sniff_live_source_t source = {
         .signal = sniff14ab_signal,
-        .more_pending = SniffFieldPending,
-        .more_take = SniffFieldTake,
+        .more_pending = sniff14ab_more_pending,
+        .more_take = sniff14ab_more_take,
     };
     if (live && SniffLiveStart(CMD_HF_ISO14443AB_LIVE, &source) == false) {
         DbpString(_YELLOW_("Live frames need USB, BLE or Wi-Fi") ", they come at the end");
