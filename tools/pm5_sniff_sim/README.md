@@ -16,7 +16,8 @@ make                                 # build/signal_gen, testbench
 ./bench.py -s 1                      # one seed of each condition, about a minute on two cores
 ./bench.py -o before.json            # all, keep the results
 ./bench.py -c before.json            # after a change: which conditions became better or worse
-./test_scenarios.py                  # what a PM5 met at a payment reader, half a minute
+./test_scenarios.py                  # what a PM5 met at two readers, half a minute
+./test_ranges.py                     # the same over ranges, `-v` tells where frames are lost, two minutes
 ./test_live.py                       # live capture, needs the client
 ```
 
@@ -41,7 +42,8 @@ Instead of rates the plan can name a scenario, run it with `testbench 1181`:
 | `collide` | two to five cards at once, type A and B |
 | `felica` | polling, services, read, write, system code |
 | `pay_a`, `pay_b` | a payment, the card answers up to `LATE` ms late, with records of 199 and 256 bytes and S(WTX) (type A) |
-| `polling` | a payment reader without a card: REQB, WUPA and VASUP in its order, the field off once a round |
+| `polling` | a payment reader without a card: REQB, WUPA and VASUP in its order or that of `ORDER`, the field off once a round |
+| `pcsc` | a round of a PC/SC reader without a card: type A and B, FeliCa, Innovatron and PicoPass, the field off three times |
 | `removed` | the card is taken away in the middle of an answer and comes back after a reset of the field |
 
 `sim.field` tells when the field of the reader went on or off, as `sample:on:level`.
@@ -52,10 +54,11 @@ Instead of rates the plan can name a scenario, run it with `testbench 1181`:
 | `testbench.cpp` | clock, ADC, SPI and SSC around the HF side of the FPGA image, and the loop to the decoders |
 | `make_decoder.py` | takes the decoders out of the firmware sources |
 | `bench.py` | the conditions and the count of the frames |
-| `test_scenarios.py` | the scenarios from a real reader, see below |
+| `test_scenarios.py` | the scenarios from real readers, see below |
+| `test_ranges.py` | the same with the signal, the times and the order of the polling drawn from ranges |
 | `test_live.py`, `live_host.c`, `live_air.c` | tests of `hf abc sniff --live`, sender and client, needs the client |
 
-## Scenarios from a real reader
+## Scenarios from real readers
 
 On 2026-12-28 a PM5 sniffed a payment reader with a type A and a type B card and lost frames that `bench.py` had not
 missed. `test_scenarios.py` has signals that show the same. Frames right of four seeds each, commands / answers:
@@ -64,20 +67,46 @@ missed. `test_scenarios.py` has signals that show the same. Frames right of four
 |---|---|---|---|---|
 | Strong reader, type B payment | **4 / 4** of 56 / 56 | all | all | all |
 | Strong reader, polling | **44** of 148 | all | all | all |
-| Strong type A card that answers up to 8 ms late | 80 / **32** of 80 / 80 | 80 / **32** | 80 / 78 | 80 / 78 |
-| Weak type A card, pauses of the reader below the limit of the ADC | 80 / 49 of 80 / 80 | 80 / 49 | **64** / 60 | 80 / 58 |
+| Strong reader, type A card that answers up to 37 ms late | 80 / **32** of 80 / 80 | 80 / **32** | 80 / 77 | 80 / 77 |
+| The strongest card there | 80 / **0** of 80 / 80 | 80 / **0** | 80 / 74 | 80 / 74 |
+| Weak type A card, pauses of the reader below the limit of the ADC | 80 / 54 of 80 / 80 | 80 / 54 | **65** / 60 | 80 / 63 |
 
 `-t` runs the tests with the test bench of another version. The other scenarios, the field off without a strong reader, a card
 that is taken away and several cards, had no fault of their own, they are there to keep it that way.
 
-What is from the PM5: a reader that drives the ADC to its limit at every edge of type B and takes about 100 cycles to come back,
-a type A card whose answers were lost when they came later than about 1 ms, the lengths of the records, the order and the times of the polling, the field
-off for 7.5 or 13.2 ms, and commands that broke with a card further away. **Found by trying** until the simulated sniffer
-lost the same frames: `G`, `AC`, `BMI`, `Q`, `DT`, the card level, the noise and how late each answer comes. The bytes are made up.
+`test_ranges.py` draws every session from ranges, those of the recordings and wider ones for other readers and cards. The same number of
+sessions (`-n`) gives the same ones.
 
-Not solved: with an antenna that is 700 kHz off, a Q of 35 and a weak reader (`G=700`) the sniffer loses every type A command. Before
-`8aec475` it lost none. A type A edge near the limit of the ADC makes it ask for pauses that go to the top 1/16 of the range, and here they
-do not. The test shows it, but does not count it. Not seen on a device.
+### What was measured
+
+143 raw recordings of a payment reader and 81 traces, 50 raw recordings of a PC/SC reader without a card, one PM5. The numbers only, the recordings
+have card data and are not here.
+
+| | Measured | Here |
+|---|---|---|
+| Type B edge at the limit of the ADC | payment reader 48 to 72 cycles at the top, 56 to 104 at the bottom, PC/SC reader 32 to 48 | `EDGE` 48 to 72, by `G` |
+| Way back from the limit | exponential, about 27 cycles, five edges read by hand | `AC` 24 to 32 |
+| Level between frames | 20 to 96 ADC steps to the side of a strong field | `BIAS` |
+| Card, peak to peak | 12 to 151 steps of 8 bits | card level 14 to 175 |
+| Card, direction | it makes the field at the PM5 **stronger**: -102 at one side, +41 at the other | card level below 0 |
+| Noise | 0.9 to 2.6 ADC steps, standard deviation | noise 0.5 to 1.6 |
+| Answers | type A up to 37 ms after the command, type B 42 ms | `LATE` |
+| Field off | payment reader 7.1 to 8.5 and 13.4 ms, PC/SC reader 5.1 and 5.4 ms | `OFF`, plan `pcsc` |
+
+**Not measured**: `Q`, `DT`, `BMI`, the clock, a weak reader, an antenna that is off, two cards at once. The bytes are made up.
+
+### Not solved
+
+- **A weak reader and an antenna that is 500 to 900 kHz off.** The sniffer loses half of the type A commands, and with `G=700 Q=35 DT=700` all of
+  them. Before `8aec475` it lost none. A type A edge near the limit of the ADC makes it ask for pauses that go to the top 1/16 of the range
+  (`&x_now[11:8]`), and here they do not. With the top quarter (`&x_now[11:10]`) all of them come through at `G=700`, and the signals as measured are as good as before.
+  Cards that make the field weaker, which was not seen, lose answers then. Not seen on a device.
+- **Type B edges that stay at the limit for more than about 80 cycles.** All type B commands are lost, a bit has 128 cycles. The payment reader has up to 72
+  at the top, so there is little room.
+
+Both are in the tests, but do not count.
+
+The simulation has all the time it needs. Whether the ARM keeps up shows on a device only.
 
 These scripts go further. The first one needs the core of the viewer, with its decoder, compiled into `build/viewer.jar`:
 
