@@ -285,7 +285,7 @@ int trace_parse_frames(const uint8_t *trace, uint32_t trace_len, uint8_t protoco
 
         // 7 bits and the start and end of communication are 1056 cycles or less, a byte is 1200
         bool is_short = (x->response == false) && (x->len == 1) && (hdr->duration < 1120);
-        if ((protocol == PROTO_14443AB || protocol == PROTO_ABC) && x->response == false) {
+        if (protocol == PROTO_ABC && x->response == false) {
             if (is_short) {
                 type_b = false;
             } else if (x->len > 2 && (x->data[0] == ISO14443B_REQB || x->data[0] == ECP_HEADER)) {

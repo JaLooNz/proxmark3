@@ -49,7 +49,7 @@ bool trace_is_felica(const uint8_t *frame, uint16_t len);
 // the frames of a trace, the caller frees them. They point into the trace
 int trace_parse_frames(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, xframe_t **out, size_t *count);
 
-// protocol: ISO_14443A, ISO_14443B, PROTO_14443AB or PROTO_ABC, with FeliCa
+// protocol: ISO_14443A, ISO_14443B or PROTO_ABC, which has FeliCa too
 int trace_export(const uint8_t *trace, uint32_t trace_len, uint8_t protocol, const char *name, uint8_t what);
 
 #endif

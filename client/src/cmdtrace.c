@@ -658,7 +658,7 @@ static bool is_14a_timeslot_frame(const tracelog_hdr_t *hdr, uint8_t *frame, uin
     return (iso14443B_CRC_check(frame, data_len) == TRACE_CRC_OK);
 }
 
-// A trace of the combined sniffer, `hf 14ab sniff` or, with FeliCa, `hf abc sniff`. The device writes no type into the trace, but
+// A trace of the combined sniffer, `hf abc sniff`. The device writes no type into the trace, but
 // logs one type at a time, starting with a polling command: follow the reader frames
 static uint8_t gs_14ab_protocol = ISO_14443A;
 
@@ -705,9 +705,7 @@ static uint32_t printTraceLine(uint32_t tracepos, uint32_t traceLen, uint8_t *tr
         return traceLen;
     }
 
-    if (protocol == PROTO_14443AB) {
-        protocol = trace_14ab_protocol(hdr, hdr->frame, data_len);
-    } else if (protocol == PROTO_ABC) {
+    if (protocol == PROTO_ABC) {
         protocol = trace_is_felica(hdr->frame, data_len) ? FELICA : trace_14ab_protocol(hdr, hdr->frame, data_len);
     }
 
@@ -1660,9 +1658,7 @@ static int CmdTraceLoad(const char *Cmd) {
 
 // -t of `trace export`
 static int trace_14443_type(const char *type, uint8_t *protocol) {
-    if (type[0] == 0 || strcmp(type, "14ab") == 0) {
-        *protocol = PROTO_14443AB;
-    } else if (strcmp(type, "abc") == 0) {
+    if (type[0] == 0 || strcmp(type, "abc") == 0) {
         *protocol = PROTO_ABC;
     } else if (strcmp(type, "14a") == 0) {
         *protocol = ISO_14443A;
@@ -1701,14 +1697,14 @@ static int CmdTraceExport(const char *Cmd) {
                   "  <fn>_FrameLayer.xml    frames with their times and delays\n"
                   "  <fn>_HigherLayer.xml   APDUs, chained blocks put together\n"
                   "All four are written unless some are picked",
-                  "trace export -t 14ab -f mytrace           -> download from device, write all four\n"
+                  "trace export -t abc -f mytrace            -> download from device, write all four\n"
                   "trace export -1 -t 14a -f mytrace --csv   -> use trace buffer, frame list only"
                  );
     void *argtable[] = {
         arg_param_begin,
         arg_lit0("1", "buffer", "use data from trace buffer"),
         arg_str1("f", "file", "<fn>", "file name without extension"),
-        arg_str0("t", "type", "<14a|14b|14ab|abc>", "protocol of the trace (def 14ab)"),
+        arg_str0("t", "type", "<14a|14b|abc>", "protocol of the trace (def abc)"),
         arg_lit0(NULL, "csv", "frame list"),
         arg_lit0(NULL, "stat", "statistics"),
         arg_lit0(NULL, "frame", "FrameLayer"),
@@ -1829,11 +1825,11 @@ bool AppendTraceBuffer(const uint8_t *records, uint32_t len) {
     return true;
 }
 
-void PrintTraceStart(uint8_t protocol, bool use_us) {
+void PrintTraceStart(bool use_us) {
     gs_14ab_protocol = ISO_14443A;
     gs_topaz_14a_exchange = false;
     annotateFelica_init();
-    PrintAndLogEx(INFO, _YELLOW_("ISO14443A / ISO14443B%s") " - all times are in %s", (protocol == PROTO_ABC) ? " / FeliCa" : "", use_us ? "microseconds" : "carrier periods (1/13.56MHz)");
+    PrintAndLogEx(INFO, _YELLOW_("ISO14443A / ISO14443B / FeliCa") " - all times are in %s", use_us ? "microseconds" : "carrier periods (1/13.56MHz)");
     PrintAndLogEx(NORMAL, "");
     print_columns("CRC");
 }
@@ -1846,8 +1842,8 @@ const tracelog_hdr_t *GetTraceRecord(uint32_t tracepos, uint32_t *next) {
     return hdr;
 }
 
-void PrintTraceRecord(uint32_t tracepos, uint8_t protocol, bool use_us) {
-    printTraceLine(tracepos, gs_traceLen, gs_trace, protocol, false, true, NULL, use_us, NULL, 0);
+void PrintTraceRecord(uint32_t tracepos, bool use_us) {
+    printTraceLine(tracepos, gs_traceLen, gs_trace, PROTO_ABC, false, true, NULL, use_us, NULL, 0);
 }
 
 void SkipTraceRecord(uint32_t tracepos) {
@@ -1911,7 +1907,6 @@ int CmdTraceList(const char *Cmd) {
                   "\n"
                   "trace list -t 14a      -> interpret as " _YELLOW_("ISO14443-A") "\n"
                   "trace list -t 14b      -> interpret as " _YELLOW_("ISO14443-B") "\n"
-                  "trace list -t 14ab     -> interpret as " _YELLOW_("ISO14443-A and B") ", from `hf 14ab sniff`\n"
                   "trace list -t abc      -> interpret as " _YELLOW_("ISO14443-A, B and FeliCa") ", from `hf abc sniff`\n"
                   "trace list -t 15       -> interpret as " _YELLOW_("ISO15693") "\n"
                   "trace list -t 7816     -> interpret as " _YELLOW_("ISO7816-4") "\n"
@@ -1990,7 +1985,6 @@ int CmdTraceList(const char *Cmd) {
     // validate type of output
     if (strcmp(type, "14a") == 0)      protocol = ISO_14443A;
     else if (strcmp(type, "14b") == 0)      protocol = ISO_14443B;
-    else if (strcmp(type, "14ab") == 0)     protocol = PROTO_14443AB;
     else if (strcmp(type, "abc") == 0)      protocol = PROTO_ABC;
     else if (strcmp(type, "15") == 0)       protocol = ISO_15693;
     else if (strcmp(type, "7816") == 0)     protocol = ISO_7816_4;
@@ -2071,9 +2065,9 @@ int CmdTraceList(const char *Cmd) {
                 PrintAndLogEx(INFO, _YELLOW_("ISO14443A") " - all times are in carrier periods (1/13.56MHz)");
         }
 
-        if (protocol == PROTO_14443AB || protocol == PROTO_ABC) {
+        if (protocol == PROTO_ABC) {
             gs_14ab_protocol = ISO_14443A;
-            PrintAndLogEx(INFO, _YELLOW_("ISO14443A / ISO14443B%s") " - all times are in %s", (protocol == PROTO_ABC) ? " / FeliCa" : "", (use_us) ? "microseconds" : "carrier periods (1/13.56MHz)");
+            PrintAndLogEx(INFO, _YELLOW_("ISO14443A / ISO14443B / FeliCa") " - all times are in %s", (use_us) ? "microseconds" : "carrier periods (1/13.56MHz)");
         }
 
         if (protocol == THINFILM) {

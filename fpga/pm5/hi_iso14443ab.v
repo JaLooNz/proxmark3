@@ -96,7 +96,6 @@ module hi_iso14443ab(
 
     // for another protocol beside these two
     output poll,                // a polling command of type A or B
-    input other_poll,           // one of the other: type A and B let go of the card side
     input other_on,             // the card side of the words is the other's
     input [9:0] other_word
 );
@@ -491,11 +490,6 @@ begin
         locked <= 1'b1;
         type_b <= poll_b;
     end
-    else if (other_poll)
-    begin
-        locked <= 1'b0;
-        type_b <= 1'b0;
-    end
 end
 assign poll = poll_a | poll_b;
 
@@ -527,7 +521,7 @@ end
 always @(posedge clk)
 begin
     rt <= {rt[3:0], rate_toggle};   // the rates themselves come through 3 registers
-    if (~enable || poll_a || poll_b || other_poll)
+    if (~enable || poll_a || poll_b)
         hbr <= 1'b0;
     else if (rt[4] ^ rt[3])
         hbr <= (rate_tag != 2'd0) || (rate_rdr != 2'd0);
@@ -604,7 +598,8 @@ reg [5:0] q_rd = 6'd1, q_tag = 6'd1;
 reg [7:0] a_lv = 8'hFF;
 reg hdr = 1'b0;                 // this period has two words
 reg [15:0] q_amp = 16'd0;
-wire soft_a = locked & ~type_b & ~hbr & ~tag_a_mask;
+wire soft_a = locked & ~type_b & ~hbr & ~tag_a_mask & ~other_on;
+wire hbr_w = hbr & ~other_on;
 reg [15:0] second;
 assign hbr_link = hbr | hdr;
 wire load = (cnt == 6'd3);
@@ -665,8 +660,8 @@ begin
     // ssp_clk = 13.56 MHz / 2 with two words. cnt does not jump then, see ab_hbr in hi_iso14443ab_demod
     if (load)
     begin
-        hdr <= hbr | soft_a;
-        to_arm <= (hbr | soft_a) ? {word_106[15:10], 5'b10000, 2'b01, 1'b0, soft_a, soft_a ? pinned : type_b} : word_106;
+        hdr <= hbr_w | soft_a;
+        to_arm <= (hbr_w | soft_a) ? {word_106[15:10], 5'b10000, 2'b01, 1'b0, soft_a, soft_a ? pinned : type_b} : word_106;
         second <= soft_a ? q_amp : type_b ? {q_rd, card_b}
                          : {(rate_rdr == 2'd3) ? a_lv : {4'd0, rd_a_samples},
                             lv_sym, (rate_tag != 2'd0) ? q_tag : {2'd0, tag_a_mask ? 4'd0 : tag_a_samples}};

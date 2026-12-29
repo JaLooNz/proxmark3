@@ -32,6 +32,7 @@ module hi_flite_sniff(
     input enable,
     input [9:0] adc_d,
     output reg sync,            // a sync code, the bits after it follow
+    output busy,                // from the sync code to the end of the signal
     output reg push,            // a bit
     output reg push_bit,
     output reg fast             // 424 kbit/s, else 212
@@ -156,6 +157,7 @@ reg signed [3:0] vote = 4'sd0;
 reg half = 1'b0;                        // which of the two
 reg [23:0] sr0 = 24'd0, sr1 = 24'd0;
 reg got = 1'b0, sel = 1'b0, inv = 1'b0; // the sync code came, on this half, inverted
+assign busy = run & got;
 reg faint = 1'b0;                        // the last sample
 reg [1:0] loud = 2'd0;
 wire samp = dv && run && (tmr == 3'd0);

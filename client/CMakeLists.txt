@@ -431,7 +431,6 @@ set (TARGET_SOURCES
         ${PM3_ROOT}/client/src/cmdfpga.c
         ${PM3_ROOT}/client/src/cmdhf.c
         ${PM3_ROOT}/client/src/cmdhf14a.c
-        ${PM3_ROOT}/client/src/cmdhf14ab.c
         ${PM3_ROOT}/client/src/cmdhfabc.c
         ${PM3_ROOT}/client/src/snifflive.c
         ${PM3_ROOT}/client/src/hfsignal.c

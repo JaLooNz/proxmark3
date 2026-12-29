@@ -3,6 +3,9 @@ All notable changes to this project will be documented in this file.
 This project uses the changelog in accordance with [keepchangelog](http://keepachangelog.com/). Please use this to write notable changes, which is not the same as git commit log...
 
 ## [unreleased][unreleased]
+- Removed `hf 14ab sniff`, `hf 14ab list` and the trace type `14ab` - use `hf abc sniff`, `hf abc list` and `-t abc` (@JaLooNz)
+- Changed `trace export` - the default type is `abc` (@JaLooNz)
+- Fixed `hf abc sniff` - PM5, a type A or B session was lost after a FeliCa frame until the next polling command (@JaLooNz)
 - Fixed `hf abc sniff`, `hf 14ab sniff` - PM5, answers of a strong type A card that reach the limits of the ADC were taken for the reader (@JaLooNz)
 - Fixed `hf abc sniff`, `hf 14ab sniff` - wrong bits in long answers of type A cards, an extra byte `01` after an answer, and collisions reported with one card (@JaLooNz)
 - Fixed `hf abc sniff`, `hf 14ab sniff` - PM5, lost most long answers of a type A card because the ARM was too slow (@JaLooNz)

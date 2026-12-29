@@ -383,7 +383,7 @@ $(OBJDIR)/pm5_sniff_bit.o: $(OBJDIR)/pm5_sniff.bin
 	$(info [-] GEN $@)
 	$(Q)$(CROSS_OBJCOPY) -O elf32-littlearm -I binary -B arm --rename-section .data=.rodata.pm5_sniff,alloc,load,readonly,data,contents $< $@
 
-# the combined ISO14443-A/B/FeliCa sniffer, `hf 14ab sniff` and `hf abc sniff`
+# the combined ISO14443-A/B/FeliCa sniffer, `hf abc sniff`
 $(OBJDIR)/pm5_hf_abc.bin: $(PM5_HF_ABC_IMAGE)
 	$(info [-] GEN $@)
 	$(Q)$(CP) $< $@

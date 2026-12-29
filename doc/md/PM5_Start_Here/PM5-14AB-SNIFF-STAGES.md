@@ -371,7 +371,7 @@ flowchart TB
         b2["Finds preamble and<br/>bit rate, 212 or<br/>424 kbit/s"]
         d2["<b>✕ dropped, silent</b><br/>🟣 Length of the preamble"]
         b3["Finds the sync code,<br/>decides bits"]
-        d3["<b>✕ dropped, silent</b><br/>🟣 Type A and B cards until<br/>the next A or B poll"]
+        d3["<b>✕ dropped, silent</b><br/>🟣 Type A and B cards until<br/>the next A or B poll,<br/>▲ (25) ○ only while a<br/>FeliCa frame runs"]
     end
     x1(["🔵 <b>Bits</b><br/>after the sync code"])
     subgraph g2 ["&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<b>PM5 firmware</b>"]
@@ -386,7 +386,7 @@ flowchart TB
         d7["<b>✕ dropped, live only</b><br/>🟢 Polls without an answer:<br/>a count instead. The<br/>trace has them"]
     end
     x3(["🟢 <b>Lines in the list</b><br/>errors are marked"])
-    key["<b>Key</b><br/>🟣 Signal, such as<br/>▇▇▁▇▇▇▇▁▇<br/>🔵 Bits, such as<br/>0100 0000<br/>🟢 Frames, such as<br/>02 00 B0 … 18<br/>✕ dropped on the way,<br/>red dashed border<br/>silent: nothing tells you<br/>counted: the summary<br/>at the end tells how many<br/>○ not tried with a card<br/>on a PM5 yet"]
+    key["<b>Key</b><br/>🟣 Signal, such as<br/>▇▇▁▇▇▇▇▁▇<br/>🔵 Bits, such as<br/>0100 0000<br/>🟢 Frames, such as<br/>02 00 B0 … 18<br/>✕ dropped on the way,<br/>red dashed border<br/>silent: nothing tells you<br/>counted: the summary<br/>at the end tells how many<br/>▲ (25) comes with<br/>pull request 25<br/>○ not tried with a card<br/>on a PM5 yet"]
 
     x0 ==> b1
     b1 -.-> d1
@@ -550,6 +550,7 @@ flowchart TB
 | 🟣 Signal | Steps under a quarter of the largest one lately, ringing after an edge | FPGA, `hi_iso14443ab` | yes, but the edges of a reader that gets much weaker can go with them | no | |
 | 🟣 Signal | What a type A card sends while the reader seems to send | FPGA, `hi_iso14443ab_demod` | yes. A loss when a card at the limit of the ADC is taken for the reader | *Signal too strong* tells of a reader at the limit, not of this | 21 |
 | 🟣 Signal | Cards of a type that is not selected, all cards before the first poll | FPGA, `hi_iso14443ab` | yes, one card side for all | no | |
+| 🟣 Signal | Type A and B cards after a FeliCa frame, until the next type A or B poll | FPGA, `fpga_pm5_hf_abc` | loss, a session can go on without a poll | no | 25: only while the frame runs |
 | 🟣 Signal | 7 of 8 samples, 2 of 10 bits, all but 0.22 s | `hf sniff`, FPGA and `HfSniff()` | a limit of link and memory | no | |
 | 🟣 🔵 Words of the FPGA | What comes while the ARM is behind | `SniffIso14443ab()` | loss | no | 16: none lost without a card, and it counts and tells what is lost. With a phone long answers were still lost |
 | 🟣 🔵 Words of the FPGA | A few at a change of the bit rate, the times are put right | `SniffIso14443ab()` | a side effect | no | |
