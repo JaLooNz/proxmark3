@@ -77,7 +77,7 @@ An older version of the sniffer with today's bench: `make ROOT=<its checkout> FP
 | --- | --- | --- |
 | tables in the flash | 11 right: 22 bytes 4 of 4, 37, 46 and 74 2 of 4 each, 119 1 of 4, longer none. 380 to 574 losses a payment | 13 right: 3, 3, 2, 3, 1, then 1, 0, 0 of 4. 107 losses in four sessions |
 | tables in RAM | 32 right, 49 to 76 losses a payment. Idle: one a round, 1.17 ms each | 28 right, 18 losses in four sessions. Idle: 5 in 6 rounds, 1.18 ms each |
-| short way for silence | not run yet | 32 right, none lost, up to `ARM=1.2`. At 1.3 it loses data |
+| short way for silence | 2 payments with a test card: 16 of 16 right, none lost | 32 right, none lost, up to `ARM=1.2`. At 1.3 it loses data |
 
 Measured on a PM5 on 2026-12-29, with a phone beside a PC/SC reader:
 
@@ -93,7 +93,7 @@ Fitted to that, by trial:
 Assumed:
 
 - how the time of a period is split between its two words, and the time of each step of `sniff14ab_silence()`: from the
-  instructions, times what the ARM took longer than its instructions in the version before. So the last row is a forecast, not a result
+  instructions, times what the ARM took longer than its instructions in the version before. So the limit of 1.2 in the last row is a forecast
 - how late the phone answers, 20 to 60 ms. Whether a loss hits an answer is chance: the version with its tables in RAM lost some here,
   and none of the 32 on the PM5
 - all data, the UID included, is made up. The recordings are not part of this repository
