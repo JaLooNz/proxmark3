@@ -19,6 +19,7 @@ make                                 # build/signal_gen, testbench
 ./test_scenarios.py                  # what a PM5 met at two readers, half a minute
 ./test_ranges.py                     # the same over ranges, `-v` tells where frames are lost, two minutes
 ./test_live.py                       # live capture, needs the client
+./test_signal.py                     # `hf abc signal`, needs the client and build/signal_gen
 ```
 
 One session by hand, a type B card at 106 kbit/s and a reader with a modulation index of 70 %:
@@ -60,6 +61,7 @@ Instead of rates the plan can name a scenario, run it with `testbench 1181`:
 | `test_scenarios.py` | the scenarios from real readers, see below |
 | `test_ranges.py` | the same with the signal, the times and the order of the polling drawn from ranges |
 | `test_live.py`, `live_host.c`, `live_air.c` | tests of `hf abc sniff --live`, sender and client, needs the client |
+| `test_signal.py` | tests of `hf abc signal`: signals as `hf sniff` records them |
 
 ## The time the ARM takes
 
@@ -133,10 +135,11 @@ have card data and are not here.
 | A phone as the card | 43 long answers, one waveform for each pair of bits, its clock 62 ppm off | `WAVE`, the waveform is in `signal_gen.c`, 0.2 to 1.2 times as strong |
 | The same phone closer by | two transactions, its answers reach both limits of the ADC | `SHAPE` 1 and 2, `WAVE` 0.6 to 1.1 |
 | Noise | 0.9 to 2.6 ADC steps, standard deviation | noise 0.5 to 1.6 |
+| Clock | the payment reader 7 to 11 ppm from the PM5, the PC/SC reader 62 ppm. One PM5 | `ppm`, -100 to 100 |
 | Answers | type A up to 37 ms after the command, type B 42 ms | `LATE` |
 | Field off | payment reader 7.1 to 8.5 and 13.4 ms, PC/SC reader 5.1 and 5.4 ms | `OFF`, plan `pcsc` |
 
-**Not measured**: `Q`, `DT`, `BMI`, the clock, a weak reader, an antenna that is off, two cards at once. The bytes are made up.
+**Not measured**: `Q`, `DT`, `BMI`, a weak reader, an antenna that is off, two cards at once. The bytes are made up.
 
 ### Not solved
 

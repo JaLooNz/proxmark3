@@ -48,7 +48,7 @@ def either_way(lo, hi):
 MEASURED = dict(
     level=(-14, -175),      # load modulation, steps of 8 bits
     noise=(0.5, 1.6),       # the same
-    ppm=(-100, 100, 1),     # of the clock of the reader, not measured
+    ppm=(-100, 100, 1),     # of the clock of the reader, measured 7 to 62 with one PM5
     EDGE=(48, 72, 1),       # cycles that a type B edge stays at the limit of the ADC, makes G
     AC=(24, 32, 1),         # cycles until the input is back in the middle
     BIAS=(20, 96, 1),       # ADC steps
