@@ -1124,6 +1124,10 @@ int SniffIso14443ab(bool felica, bool live) {
             SniffFieldWatch(s_ab.words * SNIFF14AB_WORD);
             if (live) {
                 SniffLivePump();
+                if (SniffLiveHostGone()) {
+                    why = "Sniff stopped, nobody takes the live frames";
+                    break;
+                }
             }
             continue;
         }

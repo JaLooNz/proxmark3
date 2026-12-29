@@ -274,6 +274,7 @@ capture. A sniff with and one without `--live` of the same reader have to give t
 - `armsrc/sniff_live.c`: whenever the decoders have caught up with the FPGA one USB packet of 64 bytes goes out, if the
   endpoint is free, nothing waits. Records are sent once there is 1 kB of them or after 20 ms, with the level of the signal. When the memory is half
   full, or gets full, what is not sent yet moves to its beginning. If the host is too slow frames are lost, counted and told; the sniff goes on.
+  When it takes nothing for 5 s, as after the client was killed, the sniff ends. USB only.
 - Over BLE and Wi-Fi the same packets go to the wireless module, `bwm_fwd_begin()` and `bwm_fwd_add()` in
   `armsrc/bwm_forward.c`. The frame leaves by DMA (`bwm_uart_write_start()`), and only when the module has room for it, so
   the sniffer never waits. `bwm_fwd_writebuffer_sync()`, which the other commands use, would wait for up to 1 s.

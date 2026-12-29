@@ -35,6 +35,8 @@ typedef struct {
 bool SniffLiveStart(uint16_t cmd, const sniff_live_source_t *source);
 // Whenever there is nothing else to do. It never waits, and takes some microseconds
 void SniffLivePump(void);
+// USB only: nobody takes the packets, the client was killed
+bool SniffLiveHostGone(void);
 // LogTrace() had no room for a frame
 void SniffLiveLost(void);
 // What is left. Nothing else may be sent between start and stop
