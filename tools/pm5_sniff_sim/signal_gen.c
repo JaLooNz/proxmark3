@@ -18,8 +18,8 @@
 //   signal_gen seed ppm card_level noise plan
 //
 //   ppm         clock of the reader against ours
-//   card_level  load modulation, in ADC steps
-//   noise       peak, in ADC steps
+//   card_level  load modulation, in steps of 8 bits, 4 of the ADC. Below 0 the card makes the field at our antenna stronger
+//   noise       peak, in the same steps, the standard deviation is 0.4 of it
 //   plan        sessions of three characters: type A, B or C (FeliCa), rate of the reader, of the
 //               card. A00 is type A at 106 kbit/s, B21 type B, reader 424, card 212 kbit/s.
 //               C has 1 and 2 only. A00B00C11 are three sessions
@@ -27,12 +27,14 @@
 // Files, in the current directory:
 //   adc.hex     a sample per carrier cycle, 10 bit, low for a strong field
 //   expect.txt  the frames in it: type, R reader or C card, bytes
+//   other.txt   frames in it of other protocols, a decoder may leave them out, the same format
 //   truth.txt   start and end of each, in samples
 //
 // From the environment:
 //   G      ADC steps for the whole carrier (10000): size of the reader's modulation, 512 is full scale
 //   Q, DT  Q of the antenna (12.6), detuning in kHz (0)
 //   AC     time constant of the AC coupling in cycles (150)
+//   BIAS   ADC steps between frames from the middle to the side of a strong field (0)
 //   APP    the card and we come closer: coupling at the start, 1 at the end (1)
 //   APC    the reader changes its power between frames, by up to this part (0)
 //   SPEC   1: timing and edges within the limits of ISO/IEC 14443 and EMV, else nominal
@@ -40,9 +42,14 @@
 //          type B (0.05), FeliCa (0.2)
 //   EM     noise of the card before its answer (EMD): 1 two bits, 2 two bytes, 3 random pieces, 4 one
 //          long piece. EG its distance to the answer (1280)
-//   LATE   ms, how late the card answers in the plans pay_a and pay_b: from a quarter of it on (8)
+//   SOON, LATE  ms, how late the card answers in the plans pay_a and pay_b (a quarter of LATE, 8)
+//   REC    bytes, their records have a random length up to this (fixed lengths)
 //   POLL, OFF, SILENT  ms, of the plan polling: from one polling command to the next (10.5), the field is off (7.5) once a
 //          round, and nothing is sent with the field on (40)
+//   ORDER  what it sends in a round: B and b REQB with one slot and with two, A WUPA, each with the VASUP of its type, a REQA,
+//          C a FeliCa polling (BbBbBbAABbBbBbAA). ROUNDS how many (1)
+//   RISE   ms, time constant of the field that comes back (0, at once)
+//   TIME   ms, room for the signal (383)
 //   NORATE 1: the card does not answer when higher rates are asked for, both stay at 106 kbit/s
 //
 // The random numbers are those of the C library: the same seed gives the same signal with glibc.
@@ -62,10 +69,11 @@ static double pause_len, low_b = .9;
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 static double *field, *load;  // the reader's carrier, 1 without modulation, and the card's load modulation, a sample each
 static double now = 0;        // in carrier cycles of the reader
-#define MAX_SAMPLES 5200000   // 383 ms
+#define MS 13560.
+static int max_samples = 5200000;  // 383 ms
 static double ratio, mod;     // our clock to the reader's, depth of the load modulation
 static void fill(double* b, double a, double z, double v) {
-    for (int i = (int)ceil(a * ratio); i < z * ratio && i < MAX_SAMPLES; i++) {
+    for (int i = (int)ceil(a * ratio); i < z * ratio && i < max_samples; i++) {
         b[i] = v;
     }
 }
@@ -175,7 +183,7 @@ static void reader_a(const uint8_t* d, int n, int crc, int bits, int log) {
 static double phase;
 static int superpose = 0;  // a second card's load modulation adds to the first (a collision)
 static void subcarrier(double a, double z, int inv) {
-    for (int i = (int)ceil(a * ratio); i < z * ratio && i < MAX_SAMPLES; i++) {
+    for (int i = (int)ceil(a * ratio); i < z * ratio && i < max_samples; i++) {
         double c = (i / ratio - phase) / 16;
         c -= floor(c);
         double v = ((c < .5) ^ inv) ? mod : 0;
@@ -236,9 +244,13 @@ static void card_noise(int b) {
     }
     now += noise_gap;
 }
-static double late = 0;        // ms, the card thinks for up to this
+static double soon = 0, late = 0;  // ms, the card thinks for this long
+static void take_time(void) {
+    late = env("LATE", 8);
+    soon = env("SOON", late / 4);
+}
 static double thinks(void) {
-    return late > 0 ? uniform(late / 4, late) * 13560 : 0;
+    return late > 0 ? uniform(soon, late) * 13560 : 0;
 }
 static void card_a(const uint8_t* d, int n, int crc) {
     uint8_t f[300];
@@ -281,13 +293,7 @@ static void card_a(const uint8_t* d, int n, int crc) {
     note("A C", f, n);
     now += 256;
 }
-static void reader_b(const uint8_t* d, int n, int log) {
-    reader_waits(n == 3 && d[0] == 0x05);
-    uint8_t f[300];
-    memcpy(f, d, n);
-    uint16_t c = crc_b(f, n);
-    f[n++] = c;
-    f[n++] = c >> 8;
+static void reader_b_raw(const uint8_t* f, int n) {  // without a CRC of its own
     frame_start = now;
     {
         double l = PICK(1280, 1280, 1416), h = PICK(256, 248, 392);
@@ -310,6 +316,15 @@ static void reader_b(const uint8_t* d, int n, int log) {
         now += l;
     }
     frame_end = now;
+}
+static void reader_b(const uint8_t* d, int n, int log) {
+    reader_waits(n == 3 && d[0] == 0x05);
+    uint8_t f[300];
+    memcpy(f, d, n);
+    uint16_t c = crc_b(f, n);
+    f[n++] = c;
+    f[n++] = c >> 8;
+    reader_b_raw(f, n);
     if (log) {
         note("B R", f, n);
     }
@@ -866,6 +881,10 @@ static void field_off(double dur) {
     fill(field, now, now + dur, 0.0);
     now += dur;
     field_event(1);
+    const double rise = env("RISE", 0) * MS;
+    for (int i = (int)ceil(now * ratio); rise > 0 && i < (now + 8 * rise) * ratio && i < max_samples; i++) {
+        field[i] = 1 - exp((now - i / ratio) / rise);
+    }
 }
 
 // a full type A transaction: activation, EMV selection, GPO, a WTX, chaining, deselect
@@ -1278,7 +1297,6 @@ static void scenario_collide(void) {
     collision_eatqb(1);          // two extended ATQBs colliding
 }
 
-#define MS 13560.
 // An answer of made-up bytes, as long as a record with a certificate. n: with the block header, without the CRC
 static int record(uint8_t* f, int n) {
     int k = 0;
@@ -1295,17 +1313,21 @@ static int record(uint8_t* f, int n) {
     f[k++] = 0x00;
     return k;
 }
+static int some_length(int n) {
+    const int most = env("REC", 0);
+    return most ? (int)uniform(12, most) : n;
+}
 // A payment with a type A card that takes its time: long records, and S(WTX) before the cryptogram
 static void scenario_pay_a(void) {
     uint8_t rec[260];
     activate_a(7, 1, 1);
-    late = env("LATE", 8);
+    take_time();
     now += 12000;
     apdu_x(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
     apdu_x(AID_C, sizeof(AID_C), AID_R, sizeof(AID_R));
     apdu_x(GPO_C, sizeof(GPO_C), GPO_R, sizeof(GPO_R));
-    apdu_x(RR1_C, sizeof(RR1_C), rec, record(rec, 197));     // 199 bytes with the CRC
-    apdu_x(RR2_C, sizeof(RR2_C), rec, record(rec, 254));     // 256
+    apdu_x(RR1_C, sizeof(RR1_C), rec, record(rec, some_length(197)));     // 199 bytes with the CRC
+    apdu_x(RR2_C, sizeof(RR2_C), rec, record(rec, some_length(254)));     // 256
     apdu_x(RR3_C, sizeof(RR3_C), RR3_R, sizeof(RR3_R));
     uint8_t wtx[2] = {0xF2, 0x01};
     scratch[0] = 0x02 | (bn & 1);
@@ -1339,14 +1361,14 @@ static void scenario_pay_b(void) {
     reader_b(BYTES(0x1D, 0x11, 0x22, 0x33, 0x44, 0, 8, 1, 0), 1);
     card_b(BYTES(0x00));
     gap();
-    late = env("LATE", 8);
+    take_time();
     bn = 0;
     apdu_b(PPSE_C, sizeof(PPSE_C), PPSE_R, sizeof(PPSE_R));
     apdu_b(AID_C, sizeof(AID_C), AID_R, sizeof(AID_R));
     apdu_b(GPO_C, sizeof(GPO_C), GPO_R, sizeof(GPO_R));
     for (int i = 0; i < 7; i++) {
         const uint8_t rr[5] = {0x00, 0xB2, i + 1, 0x0C, 0x00};
-        apdu_b(rr, 5, rec, record(rec, 30 + 12 * i));
+        apdu_b(rr, 5, rec, record(rec, some_length(30 + 12 * i)));
     }
     apdu_b(GAC_C, sizeof(GAC_C), GAC_R, sizeof(GAC_R));
     late = 0;
@@ -1355,12 +1377,16 @@ static void scenario_pay_b(void) {
 // it again, then its field goes off for a moment
 static const uint8_t VASUP[] = {0x6A, 0x02, 0xC8, 0x01, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 static double poll_ms;
-static void poll_step(int type_b, int slots) {
+static void poll_step(char what) {
     const double t = now;
-    if (type_b) {
-        reader_b(BYTES(0x05, 0x00, slots), 1);
+    if (what == 'B' || what == 'b') {
+        reader_b(BYTES(0x05, 0x00, what == 'b'), 1);
         now = t + poll_ms / 2 * MS;
         reader_b(VASUP, sizeof(VASUP), 1);
+    } else if (what == 'C') {
+        felica_frame(0, BYTES(6, 0, 0xff, 0xff, 0, 0), 64, 0);
+    } else if (what == 'a') {
+        reader_a(BYTES(0x26), 0, 7, 1);
     } else {
         reader_a(BYTES(0x52), 0, 7, 1);
         now = t + poll_ms / 2 * MS;
@@ -1371,19 +1397,74 @@ static void poll_step(int type_b, int slots) {
 static void scenario_polling(void) {
     poll_ms = env("POLL", 10.5);
     keep_times = 0;             // it keeps its own
-    for (int half = 0; half < 2; half++) {
-        for (int i = 0; i < 6; i++) {
-            poll_step(1, i & 1);
+    const char* order = getenv("ORDER") ? getenv("ORDER") : "BbBbBbAABbBbBbAA";
+    for (int i = env("ROUNDS", 1); i > 0; i--) {
+        for (const char* p = order; *p; p++) {
+            poll_step(*p);
         }
-        for (int i = 0; i < 2; i++) {
-            poll_step(0, 0);
-        }
+        now += env("SILENT", 40) * MS;
+        field_off(env("OFF", 7.5) * MS);
+        now += 5.5 * MS;
     }
-    now += env("SILENT", 40) * MS;
-    field_off(env("OFF", 7.5) * MS);
-    now += 5.5 * MS;
-    poll_step(1, 0);
-    poll_step(0, 0);
+    poll_step('B');
+    poll_step('A');
+}
+// A round of a PC/SC reader without a card, as measured, start times in ms from the field on. It asks for ISO/IEC 14443 A and B, FeliCa,
+// and with the framing of type B for two others, those go to other.txt
+static void at_ms(double start, double t) {
+    now = start + t * MS;
+}
+static void scenario_pcsc(void) {
+    keep_times = 0;
+    const double t = now;
+    FILE* other = fopen("other.txt", "w");
+    for (int i = 0; i < 2; i++) {
+        at_ms(t, i ? 34.9 : 17.3);
+        reader_b(BYTES(0x01, 0x0B, 0x3F, 0x80), 0);     // APGEN, Innovatron
+        const uint16_t c = crc_b(BYTES(0x01, 0x0B, 0x3F, 0x80));
+        fprintf(other, "B R 01 0B 3F 80 %02X %02X\n", c & 0xFF, c >> 8);
+    }
+    at_ms(t, 52.6);
+    reader_b_raw(BYTES(0x0A));                          // ACTALL and IDENTIFY, PicoPass
+    at_ms(t, 56.4);
+    reader_b_raw(BYTES(0x0C));
+    fprintf(other, "B R 0A\nB R 0C\n");
+    fclose(other);
+    at_ms(t, 67.0);
+    field_off(5.1 * MS);
+    static const struct {
+        double at;
+        int halt;
+    } A1[] = {{82.6, 0}, {84.9, 1}, {92.7, 0}}, A2[] = {{130.9, 0}, {133.3, 1}, {141.0, 0}};
+    for (int i = 0; i < 3; i++) {
+        at_ms(t, A1[i].at);
+        A1[i].halt ? reader_a(BYTES(0x50, 0x00), 1, 0, 1) : reader_a(BYTES(0x52), 0, 7, 1);
+    }
+    at_ms(t, 93.9);
+    field_off(5.1 * MS);
+    at_ms(t, 109.5);
+    reader_b(BYTES(0x05, 0x00, 0x00), 1);
+    at_ms(t, 111.4);
+    reader_b(BYTES(0x50, 0, 0, 0, 0), 1);               // HLTB
+    at_ms(t, 123.8);
+    reader_b(BYTES(0x05, 0x00, 0x00), 1);
+    for (int i = 0; i < 3; i++) {
+        at_ms(t, A2[i].at);
+        A2[i].halt ? reader_a(BYTES(0x50, 0x00), 1, 0, 1) : reader_a(BYTES(0x52), 0, 7, 1);
+    }
+    static const double C[] = {147.6, 154.1, 166.0, 172.9};
+    for (int i = 0; i < 4; i++) {
+        at_ms(t, C[i]);
+        felica_frame(0, BYTES(6, 0, 0xff, 0xff, 0, 0), i < 2 ? 32 : 64, 0);
+    }
+    at_ms(t, 179.7);
+    field_off(5.36 * MS);
+    // its power comes back in 7 steps
+    for (int i = 0; i < 7; i++) {
+        fill(field, now, now + .25 * MS, (i + 1) / 8.);
+        now += .25 * MS;
+    }
+    now += 5 * MS;
 }
 // The card is taken away in the middle of an answer. The reader asks again, turns its field off, polls, and the card is back
 static void scenario_removed(void) {
@@ -1420,6 +1501,7 @@ int main(int c, char** v) {
         fprintf(stderr, "usage: %s seed ppm card_level noise plan\n", v[0]);
         return 1;
     }
+    max_samples = lround(env("TIME", 5200000 / MS) * MS);
     refuse = env("NORATE", 0);
     noise_kind = env("EM", 0);
     noise_gap = env("EG", 1280);
@@ -1447,9 +1529,9 @@ int main(int c, char** v) {
     mod = atof(v[3]) * 4 / gain;
     double noise = atof(v[4]);
     const char* pl = v[5];
-    field = malloc(MAX_SAMPLES * 8);
-    load = calloc(MAX_SAMPLES, 8);
-    for (int i = 0; i < MAX_SAMPLES; i++) {
+    field = malloc(max_samples * 8);
+    load = calloc(max_samples, 8);
+    for (int i = 0; i < max_samples; i++) {
         field[i] = 1;
     }
     expect = fopen("expect.txt", "w");
@@ -1485,6 +1567,8 @@ int main(int c, char** v) {
         scenario_pay_b();
     } else if (!strcmp(pl, "polling")) {
         scenario_polling();
+    } else if (!strcmp(pl, "pcsc")) {
+        scenario_pcsc();
     } else if (!strcmp(pl, "removed")) {
         scenario_removed();
     } else
@@ -1502,23 +1586,23 @@ int main(int c, char** v) {
     gap();
     fclose(expect);
     int M = (int)(now * ratio) + 3000;
-    if (M > MAX_SAMPLES) {
+    if (M > max_samples) {
         fprintf(stderr, "too long\n");
         return 1;
     }
-    double Q = env("Q", 12.6), detune = env("DT", 0) /* kHz off tune */, AC = env("AC", 150);
+    double Q = env("Q", 12.6), detune = env("DT", 0) /* kHz off tune */, AC = env("AC", 150), bias = env("BIAS", 0);
     double tau = Q / M_PI, dw = 2 * M_PI * detune / 13560.;  // in carrier cycles
     double zr = 1, zi = 0, l = 1;
     double cr = 1 / tau, k = sqrt(cr * cr + dw * dw) / cr;  // |steady state| = 1/k, normalised
     if (edge > 1) {
         int L = edge;
         double a = L;
-        double* q = malloc(MAX_SAMPLES * 8);
-        for (int i = 0; i < MAX_SAMPLES; i++) {
+        double* q = malloc(max_samples * 8);
+        for (int i = 0; i < max_samples; i++) {
             a += field[i] - (i >= L ? field[i - L] : 1);
             q[i] = a / L;
         }
-        memcpy(field, q, MAX_SAMPLES * 8);
+        memcpy(field, q, max_samples * 8);
         free(q);
     }
     FILE* o = fopen("adc.hex", "w");
@@ -1547,7 +1631,7 @@ int main(int c, char** v) {
         double x = sqrt(zr * zr + zi * zi) * k;
         l += (x - l) / AC;
         double nn = 4 * noise * ((rand() / (double)RAND_MAX + rand() / (double)RAND_MAX) - 1);
-        double a = 512 + gain * (x - l) + nn;
+        double a = 512 + bias + gain * (x - l) + nn;
         int q = a < 0 ? 0 : a > 1023 ? 1023 : (int)a;
         fprintf(o, "%03x\n", 1023 - q);
     }
