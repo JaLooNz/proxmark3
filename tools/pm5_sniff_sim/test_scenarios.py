@@ -94,24 +94,32 @@ def session(job):
         if got[x]:
             got[x] -= 1
             r[x[2]][0] += 1
-    # whatever type they are taken for, or left out
+    # whatever type they are taken for, the card side stays with the last one
     for x in other:
+        r['R'][1] += 1
         for kind in 'ABC-':
             if got[kind + x[1:]]:
                 got[kind + x[1:]] -= 1
+                r['R'][0] += 1
                 break
     return r['R'], r['C'], sum(got.values()), trace
 
 
-def names(client, trace):
-    """what the list calls the commands of the polling reader"""
+# what the list calls the commands of the polling readers
+NAMES = {
+    'polling, off 7.5 ms': {'REQB (1 slot)': 7, 'REQB (2 slots)': 6, 'VASUP-B (ECP2 Transit)': 13, 'VASUP-A (ECP2 Transit)': 5, 'WUPA': 5},
+    'PC/SC reader, polling': {'APGEN (Innovatron)': 2, 'ACTALL (PicoPass)': 1, 'IDENTIFY (PicoPass)': 1, 'WUPA': 4, 'POLLING': 4},
+}
+
+
+def names(client, trace, want):
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, 'polling.trace')
         with open(path, 'wb') as f:
             f.write(trace)
         r = subprocess.run([client, '-c', 'trace load -f %s; trace list -1 -t abc' % path], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    count = [r.stdout.count(x) for x in ('REQB (1 slot)', 'REQB (2 slots)', 'VASUP-B (ECP2 Transit)', 'VASUP-A (ECP2 Transit)', 'WUPA')]
-    return count == [7, 6, 13, 5, 5], count
+    count = {x: r.stdout.count(x) for x in want}
+    return count == want, count
 
 
 def main():
@@ -138,8 +146,8 @@ def main():
                 word = 'ok' if ok else 'FAILED'
                 bad += not ok
             print('%-38s %-12s %-12s %-8d %s' % (name, '%d of %d' % tuple(cmd), '%d of %d' % tuple(ans), more, word), flush=True)
-            if a.client and name == 'polling, off 7.5 ms':
-                ok, count = names(os.path.abspath(a.client), r[0][3])
+            if a.client and name in NAMES:
+                ok, count = names(os.path.abspath(a.client), r[0][3], NAMES[name])
                 bad += not ok
                 print('%-38s %s' % ('names of the polling commands', 'ok' if ok else 'FAILED %s' % count))
     print('%d failed' % bad)

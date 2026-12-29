@@ -16,6 +16,7 @@ This project uses the changelog in accordance with [keepchangelog](http://keepac
 - Fixed `hf mfu wrbl` - a write refused by the card was reported as a time out (@Antiklesys)
 - Fixed `lf t55xx config -c` - FSK1, FSK2a and BIa block 0 with inverse data bit now set the right polarity (@iceman1001)
 - Fixed `hf readerid` - weak FeliCa steps were still missed or taken for ISO14443-A, step threshold now 12 (@iceman1001)
+- Added `hf 14ab sniff` / `hf abc sniff` - PM5, keep and name a reader's polls for Innovatron (type B') and PicoPass / iCLASS cards
 - Added `hf 14ab sniff` / `hf abc sniff` tell the field of the reader, live and in the summary - PM5
 - Added `hf 14ab sniff --live` / `hf abc sniff --live` - PM5, over USB, BLE and Wi-Fi, shows the frames while the sniff runs, counts unanswered polling, warns of a bad signal, writes to a file
 - Added `hf abc sniff` / `hf abc list` - PM5, ISO14443-A, B and FeliCa in one session, `trace export` with `-t abc`
