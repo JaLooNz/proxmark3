@@ -95,6 +95,7 @@ have card data and are not here.
 | Card, peak to peak | 12 to 151 steps of 8 bits | card level 14 to 175 |
 | Card, direction | it makes the field at the PM5 **stronger**: -102 at one side, +41 at the other | card level below 0 |
 | A phone as the card | 43 long answers, one waveform for each pair of bits, its clock 62 ppm off | `WAVE`, the waveform is in `signal_gen.c`, 0.2 to 1.2 times as strong |
+| The same phone closer by | two transactions, its answers reach both limits of the ADC | `SHAPE` 1 and 2, `WAVE` 0.6 to 1.1 |
 | Noise | 0.9 to 2.6 ADC steps, standard deviation | noise 0.5 to 1.6 |
 | Clock | the payment reader 7 to 11 ppm from the PM5, the PC/SC reader 62 ppm. One PM5 | `ppm`, -100 to 100 |
 | Answers | type A up to 37 ms after the command, type B 42 ms | `LATE` |
@@ -111,7 +112,10 @@ have card data and are not here.
 - **Type B edges that stay at the limit for more than about 80 cycles.** All type B commands are lost, a bit has 128 cycles. The payment reader has up to 72
   at the top, so there is little room.
 
-Both are in the tests, but do not count.
+- **A card much stronger than that phone.** From about 1.2 times its signal on, the bursts of the card stay at the limit as long as a pause of the reader
+  begins, and the FPGA takes them for commands. Its answers are lost then, the commands of the reader are not.
+
+They are in the tests, but do not count.
 
 The simulation has all the time it needs. Whether the ARM keeps up shows on a device only.
 
