@@ -31,6 +31,7 @@ $(BUILD):
 check: all
 	python3 test_scenarios.py
 	python3 test_ranges.py
+	python3 test_overrun.py
 	python3 bench.py -s 1
 
 clean:

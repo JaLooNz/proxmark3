@@ -141,6 +141,14 @@ static struct {
     uint8_t rate_tag;           // 0 = 106, 1 = 212, 2 = 424, 3 = 848 kbit/s
     uint8_t rate_rdr;
     bool have_first;            // the first of two words is in s_ab.first
+    bool two;                   // the last one was the second of two
+    uint16_t next;              // word of the DMA buffer to read
+    uint16_t dma_at;            // where the DMA was, to notice when it goes round
+    uint32_t behind;            // words it is ahead, more than the buffer has if it overtook us
+    uint32_t most_behind;
+    uint32_t overruns;          // times it did
+    uint32_t overrun_words;
+    uint32_t overrun_periods;   // estimated, of 64 carrier cycles
     uint16_t first;
     int16_t nego;               // rates asked for: bits 3:2 reader, 1:0 card, -1 none
     uint8_t nego_id;            // PPSS or CID the card has to answer with
@@ -834,6 +842,7 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
     // two words a period above 106 kbit/s
     bool hbr = false;
     uint16_t w2 = 0;
+    s_ab.two = s_ab.have_first;
     if (s_ab.have_first) {
         w2 = w;
         w = s_ab.first;
@@ -1031,6 +1040,48 @@ static void sniff14ab_hbr_init(uint8_t *cmd, uint8_t *cmd_par, uint8_t *resp, ui
     sniff14ab_hbr_reset();
 }
 
+// The DMA overtook the decoders: the words in the buffer are of two rounds. All of them go, frames in progress as well
+static void sniff14ab_overrun(void) {
+    uint32_t n = s_ab.behind;
+    uint32_t periods = n;
+    // words came in twos, as far as we know all of the time
+    if (s_ab.have_first || s_ab.two) {
+        n -= (n + s_ab.have_first) & 1;     // the next one is the first of two again
+        periods = (n + s_ab.have_first) / 2;
+    }
+    s_ab.next = (s_ab.next + n) & (DMA_BUFFER_SIZE - 1);
+    s_ab.behind -= n;
+    s_ab.have_first = false;
+    s_ab.words += periods;
+    s_ab.overruns++;
+    s_ab.overrun_words += n;
+    s_ab.overrun_periods += periods;
+
+    Uart14aReset();
+    Demod14aReset();
+    sniff14ab_ub_reset();
+    sniff14ab_hbr_reset();
+    sniff14ab_soft_reset();
+    s_ab.lv_n = 0;
+    s_ab.reader_a_active = false;
+    s_ab.reader_b_active = false;
+    s_ab.tag_active = false;
+}
+
+// Words to read from s_ab.next on. at: where the DMA writes. To be called more than once a round, that takes it 1.2 ms or longer
+static RAMFUNC uint32_t sniff14ab_behind(uint16_t at) {
+    s_ab.behind += (at - s_ab.dma_at) & (DMA_BUFFER_SIZE - 1);
+    s_ab.dma_at = at;
+    if (s_ab.behind >= DMA_BUFFER_SIZE - 1) {
+        // the next word may be written while it is read
+        s_ab.most_behind = DMA_BUFFER_SIZE - 1;
+        sniff14ab_overrun();
+    } else {
+        s_ab.most_behind = MAX(s_ab.most_behind, s_ab.behind);
+    }
+    return s_ab.behind;
+}
+
 // for the live frames
 static void sniff14ab_signal(sniff_signal_t *s) {
     s->waits = s_ab.waits;
@@ -1115,15 +1166,13 @@ int SniffIso14443ab(bool felica, bool live) {
     int res = PM3_SUCCESS;
     // nothing is printed before the live frames are out
     const char *why = "";
-    uint16_t *upTo = dma->buf;
-    int most_behind = 0;
     uint32_t start = GetTickCount();
     LED_A_ON();
 
     for (;;) {
 
-        int behind_by = ((uint16_t *)FPGA_SSC_DMA_RX_Current_Address() - upTo) & (DMA_BUFFER_SIZE - 1);
-        if (behind_by < 1) {
+        // the address is one past the end for a moment
+        if (sniff14ab_behind(((uint16_t *)FPGA_SSC_DMA_RX_Current_Address() - dma->buf) & (DMA_BUFFER_SIZE - 1)) == 0) {
             // `hw fpga config` put another image into the SRAM: it sends nothing at all
             if (s_ab.words == 0 && GetTickCountDelta(start) > 500) {
                 why = _RED_("No data from the FPGA") ", its image lacks the combined sniffer";
@@ -1141,15 +1190,15 @@ int SniffIso14443ab(bool felica, bool live) {
             continue;
         }
 
-        if (sniff14ab_word(*upTo) == false) {
+        if (sniff14ab_word(dma->buf[s_ab.next]) == false) {
             if (live == false) {
                 why = "Trace full";
                 break;
             }
             SniffLiveLost();
         }
-        upTo++;
-        most_behind = MAX(most_behind, behind_by);
+        s_ab.next++;
+        s_ab.behind--;
 
         if (s_ab.nego_set) {
             s_ab.nego_set = false;
@@ -1159,8 +1208,8 @@ int SniffIso14443ab(bool felica, bool live) {
         }
 
         // we have read all of the DMA buffer content
-        if (upTo >= dma->buf + DMA_BUFFER_SIZE) {
-            upTo = dma->buf;
+        if (s_ab.next >= DMA_BUFFER_SIZE) {
+            s_ab.next = 0;
 
             if (FPGA_SSC_DMA_RX_Done()) {
                 FPGA_SSC_DMA_RX_Done_Clear();
@@ -1225,8 +1274,12 @@ int SniffIso14443ab(bool felica, bool live) {
     if (s_ab.fragments) {
         Dbprintf("  Card fragments......... %u ( noise before an answer, EMD )", s_ab.fragments);
     }
-    // near all of it: words were lost, the times are too short and frames are broken
-    Dbprintf("  Buffer used............ " _YELLOW_("%d") " of %d words", most_behind, DMA_BUFFER_SIZE);
+    Dbprintf("  Buffer used............ " _YELLOW_("%d") " of %d words", s_ab.most_behind, DMA_BUFFER_SIZE);
+    if (s_ab.overruns) {
+        const uint32_t us = (uint64_t)s_ab.overrun_periods * SNIFF14AB_WORD * 100 / 1356;
+        Dbprintf(_RED_("  Data lost") ".............. %u times, about %u.%u ms in all. Frames are missing there, the times are estimates after it",
+                 s_ab.overruns, us / 1000, us / 100 % 10);
+    }
     Dbprintf("  Type switches.......... %u", s_ab.switches);
     Dbprintf("  Ignored reader frames.. %u", s_ab.ignored);
     Dbprintf("  Trace length........... " _YELLOW_("%u"), BigBuf_get_traceLen());

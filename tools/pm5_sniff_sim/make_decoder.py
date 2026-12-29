@@ -57,6 +57,7 @@ STUBS = r'''#include <stdint.h>
 #define LED_D_ON()
 #define LED_D_OFF()
 #define ABS(a) ((a)<0?-(a):(a))
+#define DMA_BUFFER_SIZE 512
 #define ARRAYLEN(x) (sizeof(x)/sizeof((x)[0]))
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define MAX(a,b) ((a)>(b)?(a):(b))
@@ -128,6 +129,18 @@ signal = ''
 if 'waits_pinned' in iso14443ab:
     signal = ('fprintf(stderr, "at the rail %u of %u, level A %u B %u\\n", s_ab.waits_pinned, s_ab.waits, '
               's_ab.lv_cnt[0] ? s_ab.lv_sum[0] / s_ab.lv_cnt[0] : 0, s_ab.lv_cnt[1] ? s_ab.lv_sum[1] / s_ab.lv_cnt[1] : 0);')
+lost = ring = ''
+if 'sniff14ab_behind' in iso14443ab:
+    ring = '''    *rate = -1;
+    if (sniff14ab_behind(at) == 0) {
+        return 0;
+    }
+    const unsigned w = ring[s_ab.next];
+    s_ab.next = (s_ab.next + 1) & (DMA_BUFFER_SIZE - 1);
+    s_ab.behind--;
+    *rate = decoder_word(w);
+    return 1;'''
+    lost = ('fprintf(stderr, "overruns %u, %u periods, buffer %u\\n", s_ab.overruns, s_ab.overrun_periods, s_ab.most_behind);')
 parts.append('''
 static uint8_t cur(void) {
     return "-ABC"[s_ab.type == SNIFF14AB_A ? 1 : s_ab.type == SNIFF14AB_B ? 2 : s_ab.type == SNIFF14AB_NONE ? 0 : 3];
@@ -151,6 +164,12 @@ int decoder_word(unsigned w) {
     return -1;
 }
 
+// The decoder reads from the buffer of the DMA, at: the word that is written next. Returns false when it has all of them.
+// ring NULL: that version can't
+int decoder_read(const unsigned short *ring, unsigned at, int *rate) {
+%s
+}
+
 // periods of 64 cycles that went by while the rates were set
 void decoder_lost(unsigned n) {
     s_ab.words += n;
@@ -160,7 +179,7 @@ void decoder_end(void) {
     fclose(tr);
     %s
 }
-''' % (init, rates, signal))
+''' % (init, rates, ring, signal + lost))
 
 with open(out, 'w') as f:
     f.write('\n'.join(parts))
