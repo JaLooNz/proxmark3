@@ -48,6 +48,7 @@ STUBS = r'''#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #define RAMFUNC
+#define RAMTABLE
 #define LED_A_ON()
 #define LED_A_OFF()
 #define LED_B_ON()

@@ -642,7 +642,7 @@ static RAMFUNC bool sniff14ab_word_hbr(uint16_t w2, bool type_b, uint8_t *tag) {
                     uint32_t ls, le;
                     BpskHbrAirTimes(&s_ab.bh, s_ab.rate_tag, &ls, &le);
                     // the words count from another point here, by simulation
-                    static const uint8_t late[4] = {0, 92, 38, 46};
+                    static const uint8_t late[4] RAMTABLE = {0, 92, 38, 46};
                     ls += late[s_ab.rate_tag];
                     le += late[s_ab.rate_tag];
                     res &= LogTrace(s_ab.bh.output, s_ab.bh.len, ls, le, s_ab.bh.parity, false);
@@ -693,7 +693,7 @@ static inline __attribute__((always_inline)) uint32_t sniff14ab_over(uint32_t v,
 // one slot, true when an answer is complete
 static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
     // 16 * sqrt(2) ^ n
-    static const uint16_t lin[16] = {16, 23, 32, 45, 64, 91, 128, 181, 256, 362, 512, 724, 1024, 1448, 2048, 2896};
+    static const uint16_t lin[16] RAMTABLE = {16, 23, 32, 45, 64, 91, 128, 181, 256, 362, 512, 724, 1024, 1448, 2048, 2896};
     sniff14ab_soft_t *a = &s_ab.sa;
     const uint16_t v = lin[amp];
     SOFT(a->slot) = v;
@@ -1111,8 +1111,8 @@ static void sniff14ab_overrun(void) {
 static RAMFUNC uint32_t sniff14ab_behind(uint16_t at) {
     s_ab.behind += (at - s_ab.dma_at) & (DMA_BUFFER_SIZE - 1);
     s_ab.dma_at = at;
-    if (s_ab.behind >= DMA_BUFFER_SIZE - 1) {
-        // the next word may be written while it is read
+    // the DMA goes on while a few words are read, sniff14ab_run() asks every 8
+    if (s_ab.behind >= DMA_BUFFER_SIZE - 16) {
         s_ab.most_behind = DMA_BUFFER_SIZE - 1;
         sniff14ab_overrun();
     } else {
@@ -1131,6 +1131,76 @@ static void sniff14ab_signal(sniff_signal_t *s) {
         s_ab.lv_told[i] = s_ab.lv_cnt[i];
         s_ab.lv_sum_told[i] = s_ab.lv_sum[i];
     }
+}
+
+// In RAM with all it calls for each word: from the flash behind the first 128 KB everything takes much longer, and so do jumps
+// from there to here. Returns why it stopped
+static RAMFUNC const char *sniff14ab_run(const uint16_t *buf, bool live, int *res) {
+    const char *why = "";
+    const uint32_t start = GetTickCount();
+    uint32_t left = 0;          // words to read before the DMA is asked again, that takes a while
+
+    for (;;) {
+
+        if (left == 0) {
+            // the address is one past the end for a moment
+            left = sniff14ab_behind(((const uint16_t *)FPGA_SSC_DMA_RX_Current_Address() - buf) & (DMA_BUFFER_SIZE - 1));
+            left = MIN(left, 8);
+        }
+        if (left == 0) {
+            // `hw fpga config` put another image into the SRAM: it sends nothing at all
+            if (s_ab.words == 0 && GetTickCountDelta(start) > 500) {
+                why = _RED_("No data from the FPGA") ", its image lacks the combined sniffer";
+                *res = PM3_ENOTIMPL;
+                break;
+            }
+            SniffFieldWatch(s_ab.words * SNIFF14AB_WORD);
+            if (live) {
+                SniffLivePump();
+                if (SniffLiveHostGone()) {
+                    why = "Sniff stopped, nobody takes the live frames";
+                    break;
+                }
+            }
+            continue;
+        }
+        if (sniff14ab_word(buf[s_ab.next]) == false) {
+            if (live == false) {
+                why = "Trace full";
+                break;
+            }
+            SniffLiveLost();
+        }
+        s_ab.next++;
+        s_ab.behind--;
+        left--;
+
+        if (s_ab.nego_set) {
+            s_ab.nego_set = false;
+            // the reader may send 1172 carrier cycles after the answer, 86 us
+            uint8_t lost = FpgaSendCommandFrameSync(FPGA_CMD_PM5_SNIFF_RATE, s_ab.rate_tag | (s_ab.rate_rdr << 2));
+            s_ab.words += (lost + 1) & ~1;      // the type A decoders work on pairs
+        }
+
+        // we have read all of the DMA buffer content
+        if (s_ab.next >= DMA_BUFFER_SIZE) {
+            s_ab.next = 0;
+
+            if (FPGA_SSC_DMA_RX_Done()) {
+                FPGA_SSC_DMA_RX_Done_Clear();
+                WDT_HIT();
+
+                // USB only while neither side is mid-frame
+                if (BUTTON_PRESS() ||
+                        ((s_ab.reader_a_active == false) && (s_ab.reader_b_active == false) && (s_ab.tag_active == false) &&
+                         (usb_read_ng_has_buffered_data() || data_available_fast()) && data_available())) {
+                    why = "Sniff stopped";
+                    break;
+                }
+            }
+        }
+    }
+    return why;
 }
 
 int SniffIso14443ab(bool felica, bool live) {
@@ -1203,67 +1273,9 @@ int SniffIso14443ab(bool felica, bool live) {
     }
 
     int res = PM3_SUCCESS;
-    // nothing is printed before the live frames are out
-    const char *why = "";
-    uint32_t start = GetTickCount();
     LED_A_ON();
-
-    for (;;) {
-
-        // the address is one past the end for a moment
-        if (sniff14ab_behind(((uint16_t *)FPGA_SSC_DMA_RX_Current_Address() - dma->buf) & (DMA_BUFFER_SIZE - 1)) == 0) {
-            // `hw fpga config` put another image into the SRAM: it sends nothing at all
-            if (s_ab.words == 0 && GetTickCountDelta(start) > 500) {
-                why = _RED_("No data from the FPGA") ", its image lacks the combined sniffer";
-                res = PM3_ENOTIMPL;
-                break;
-            }
-            SniffFieldWatch(s_ab.words * SNIFF14AB_WORD);
-            if (live) {
-                SniffLivePump();
-                if (SniffLiveHostGone()) {
-                    why = "Sniff stopped, nobody takes the live frames";
-                    break;
-                }
-            }
-            continue;
-        }
-
-        if (sniff14ab_word(dma->buf[s_ab.next]) == false) {
-            if (live == false) {
-                why = "Trace full";
-                break;
-            }
-            SniffLiveLost();
-        }
-        s_ab.next++;
-        s_ab.behind--;
-
-        if (s_ab.nego_set) {
-            s_ab.nego_set = false;
-            // the reader may send 1172 carrier cycles after the answer, 86 us
-            uint8_t lost = FpgaSendCommandFrameSync(FPGA_CMD_PM5_SNIFF_RATE, s_ab.rate_tag | (s_ab.rate_rdr << 2));
-            s_ab.words += (lost + 1) & ~1;      // the type A decoders work on pairs
-        }
-
-        // we have read all of the DMA buffer content
-        if (s_ab.next >= DMA_BUFFER_SIZE) {
-            s_ab.next = 0;
-
-            if (FPGA_SSC_DMA_RX_Done()) {
-                FPGA_SSC_DMA_RX_Done_Clear();
-                WDT_HIT();
-
-                // USB only while neither side is mid-frame
-                if (BUTTON_PRESS() ||
-                        ((s_ab.reader_a_active == false) && (s_ab.reader_b_active == false) && (s_ab.tag_active == false) &&
-                         (usb_read_ng_has_buffered_data() || data_available_fast()) && data_available())) {
-                    why = "Sniff stopped";
-                    break;
-                }
-            }
-        }
-    }
+    // nothing is printed before the live frames are out
+    const char *why = sniff14ab_run(dma->buf, live, &res);
 
     FpgaDisableTracing();
     switch_off();

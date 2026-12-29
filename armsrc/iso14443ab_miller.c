@@ -24,6 +24,7 @@
 // A missed pause leaves a bit open, 0 or 1. The parity bit of its byte settles that, and the CRC has to
 // agree in the end. If it does not, the frame is given out as it is: one broken frame, not its pieces.
 //-----------------------------------------------------------------------------
+#include "common.h"
 #include "iso14443ab_miller.h"
 
 #include <string.h>
@@ -37,8 +38,8 @@
 #define BUDGET      6000    // bytes through the CRC for one frame, a good part of a ms
 
 // from a pause's slot back to its start, and its width, in carrier cycles. By simulation
-static const uint16_t lag[3] = {23, 22, 14};
-static const uint16_t width[3] = {28, 19, 10};
+static const uint16_t lag[3] RAMTABLE = {23, 22, 14};
+static const uint16_t width[3] RAMTABLE = {28, 19, 10};
 
 void MillerFastInit(miller_fast_t *m, uint8_t *output, uint8_t *parity) {
     m->output = output;

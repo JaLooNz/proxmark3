@@ -446,7 +446,7 @@ static tUart14a Uart;
 // 0111  -   a 2 tick wide pause shifted left
 // 1001  -   a 2 tick wide pause shifted right
 // 1000  -   a 3 tick wide pause shifted right
-static const bool Mod_Miller_LUT[] = {
+static const bool Mod_Miller_LUT[] RAMTABLE = {
     false,  true, false, true,  false, false, false, true,
     true,   true, false, false, false, false, false, false
 };
@@ -649,7 +649,7 @@ static tDemod14a Demod;
 
 // Lookup-Table to decide if 4 raw bits are a modulation.
 // We accept three or four "1" in any position
-static const bool Mod_Manchester_LUT[] = {
+static const bool Mod_Manchester_LUT[] RAMTABLE = {
     false, false, false, false, false, false, false, true,
     false, false, false, true,  false, true,  true,  true
 };
