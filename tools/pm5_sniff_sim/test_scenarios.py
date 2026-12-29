@@ -66,6 +66,9 @@ TESTS = [
     # the edges move through a whole slot of the decoder
     ('phone, long answers', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=1, ppm=-62), 0, 100, 0),
     ('phone, further away', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=0.4, ppm=62), 0, 100, 0),
+    # closer by, at both limits of the ADC: the FPGA must not take the card for the reader
+    ('phone, at the limits', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=1, SHAPE=1, ppm=-62), 0, 97, 1),
+    ('phone, at the limits, second', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=1, SHAPE=2, ppm=62), 0, 97, 1),
     ('type A card, slow subcarrier', 'pay_a', -110, dict(STRONG, LATE=8, REC=254, FADE=32), 0, 95, 3),
     ('type A payment, noise', 'pay_a', -40, dict(STRONG, LATE=8, REC=254, noise=8), 0, 97, 3),
     ('card taken away, strong reader', 'removed', -110, STRONG, 0, 90, 10),

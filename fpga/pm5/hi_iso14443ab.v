@@ -183,8 +183,10 @@ reg [5:0] a_since = 6'd63;
 reg [6:0] b_since = 7'd127;
 wire [11:0] a_ring = {1'b0, a_last[11:1]} + {2'b00, a_last[11:2]};
 wire [11:0] b_ring = {1'b0, b_last[11:1]} + {2'b00, b_last[11:2]};
-// A reader whose pauses go to the rail: a strong card's subcarrier is more than a quarter of them, but stays out of the top 1/16
+// A reader whose pauses go to the rail: a strong card's subcarrier is more than a quarter of them, and may get to the rail as well
 wire a_step = (x_abs > `A_STEP) && (x_abs > {2'b00, a_peak[11:2]}) && (~a_raw || ~(&a_peak[11:10]) || (&x_now[11:8]));
+// but does not stay there. A pause does, all the time until the line goes low
+wire a_false = ~a_raw && rd_a_s && (&a_peak[11:10]) && ~(&x_now[11:8]);
 wire b_step = (x_abs > `B_STEP) && (x_abs > {2'b00, b_peak[11:2]});
 // and it has to last, a glitch of one sample is in four sums
 reg [2:0] a_run = 3'd0, b_run = 3'd0;
@@ -226,7 +228,7 @@ begin
     else if (x_abs > b_peak)
         b_peak <= x_abs;
 
-    if (~enable || a_over)
+    if (~enable || a_over || a_false)
         a_raw <= 1'b1;
     else if (a_turn)
         a_raw <= ~a_raw;
@@ -275,7 +277,7 @@ begin
             b_since <= b_since + 1'b1;
     end
 
-    if (a_turn)
+    if (a_turn || a_false)
         a_held <= 4'd0;
     else if (a_held != `HOLD)
         a_held <= a_held + 1'b1;

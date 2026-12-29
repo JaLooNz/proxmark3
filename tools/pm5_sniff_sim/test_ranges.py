@@ -58,6 +58,8 @@ MEASURED = dict(
 CARD_A = dict(LATE=(1, 37), REC=(20, 254, 1))
 # the measured signal of a phone, weaker and stronger
 PHONE = dict(CARD_A, WAVE=(0.2, 1.2))
+# the same closer by, its answers reach both limits of the ADC
+CLOSE = dict(CARD_A, WAVE=(0.6, 1.1), SHAPE=lambda rnd: rnd.choice((1, 2)))
 CARD_B = dict(LATE=(1, 42), REC=(20, 254, 1))
 FIELD = dict(OFF=(7.1, 13.5), RISE=(0.01, 0.6))
 READER = dict(POLL=(7.2, 12.5), SILENT=(0.5, 60), ORDER=order('BbAa'))
@@ -77,6 +79,8 @@ TESTS = [
     ('type A payment, as measured', 'pay_a', dict(MEASURED, **CARD_A), 100, 99, 1),
     ('phone, as measured', 'pay_a', dict(MEASURED, **PHONE), 100, 99, 1),
     ('phone, other signals', 'pay_a', dict(OTHER, **PHONE), 99, 97, 2),
+    ('phone at the limits, as measured', 'pay_a', dict(MEASURED, **CLOSE), 100, 97, 1),
+    ('reader of any strength', 'pay_a', dict(OTHER, **dict(CARD_A, LATE=(1, 8)), G=(800, 80000), AMI=(.85, 1, 1)), 100, 92, 2),
     ('type B payment, as measured', 'pay_b', dict(MEASURED, **CARD_B), 100, 98, 1),
     ('polling, as measured', 'polling', dict(MEASURED, **FIELD, **READER), 100, 90, 1),
     ('PC/SC reader polling, as measured', 'pcsc', PCSC, 100, 80, 1),
@@ -88,6 +92,7 @@ TESTS = [
 ]
 # not solved, see README.md
 KNOWN = [
+    ('phone, stronger than measured', 'pay_a', dict(MEASURED, **dict(CLOSE, WAVE=(1.2, 3))), 100, 97, 1),
     ('type B, longer at the limit', 'pay_b', dict(MEASURED, **CARD_B, EDGE=(72, 104, 1)), 100, 98, 1),
     ('detuned antenna, weak reader', 'pay_a', dict(DETUNED, **CARD_A), 99, 88, 8),
 ]
