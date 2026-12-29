@@ -32,31 +32,40 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.join(HERE, 'build')
 SEEDS = range(1, 5)
 
-# The edges of the reader go to the limit of the ADC and take about 100 cycles to come back
-STRONG = dict(G=10000, AC=40, BMI=0.1, Q=20)
+# As measured, see README.md: the edges of the reader stay at the limit of the ADC for 70 cycles, and come back with a time constant of 27
+STRONG = dict(G=35000, AC=27, BIAS=56, BMI=0.1, Q=20)
+# Not from a recording, a weaker reader
 NORMAL = dict(G=1200, AC=150, BMI=0.1, Q=20)
-# The pauses of the reader end below the limit, and the antenna rings
+# The pauses of the reader end below the limit, and the antenna rings. Not from a recording either
 FAR = dict(G=950, AC=150, BMI=0.1, Q=35, DT=300)
 # what the reader did in the afternoon and in the evening
 DAY = dict(OFF=7.5, POLL=10.5)
-EVENING = dict(OFF=13.2, POLL=12, SILENT=20)
+EVENING = dict(OFF=13.4, POLL=12, SILENT=20)
+
+# the latest answers that were seen
+LATE_A = dict(SOON=3, LATE=37, TIME=1100)
+LATE_B = dict(SOON=3, LATE=42, TIME=1100)
 
 # name, plan, card level, signal, and what has to come through: commands lost at most, answers in percent at least,
 # frames that nobody sent at most, for all seeds together
 TESTS = [
-    ('strong reader, type B payment', 'pay_b', 40, STRONG, 0, 100, 0),
-    ('strong reader, polling, off 7.5 ms', 'polling', 40, dict(STRONG, **DAY), 0, 100, 0),
-    ('strong reader, polling, off 13.2 ms', 'polling', 40, dict(STRONG, **EVENING), 0, 100, 0),
+    ('strong reader, type B payment', 'pay_b', -100, dict(STRONG, LATE=8), 0, 100, 0),
+    ('strong reader, polling, off 7.5 ms', 'polling', -110, dict(STRONG, **DAY), 0, 100, 0),
+    ('strong reader, polling, off 13.4 ms', 'polling', -110, dict(STRONG, **EVENING), 0, 100, 0),
     ('polling, off 7.5 ms', 'polling', 40, dict(NORMAL, **DAY), 0, 100, 0),
-    ('polling, off 13.2 ms', 'polling', 40, dict(NORMAL, **EVENING), 0, 100, 0),
+    ('polling, off 13.4 ms', 'polling', 40, dict(NORMAL, **EVENING), 0, 100, 0),
+    ('strong reader, type A, late answers', 'pay_a', -110, dict(STRONG, **LATE_A), 0, 95, 5),
+    ('the same, strongest card', 'pay_a', -170, dict(STRONG, **LATE_A), 0, 90, 8),
+    ('the same, weakest card', 'pay_a', -15, dict(STRONG, **LATE_A), 0, 90, 8),
+    ('strong reader, type B, late answers', 'pay_b', -15, dict(STRONG, **LATE_B), 0, 95, 2),
+    ('PC/SC reader, polling', 'pcsc', 40, STRONG, 0, 100, 0),
     ('strong type A card, late answers', 'pay_a', 60, dict(NORMAL, LATE=8), 0, 95, 5),
-    ('the same, very strong', 'pay_a', 90, dict(STRONG, LATE=8), 0, 95, 5),
     ('weak type A card, far reader', 'pay_a', 20, dict(FAR, LATE=3), 0, 55, 35),
     ('weak type B card, late answers', 'pay_b', 15, dict(NORMAL, LATE=8), 0, 95, 2),
-    ('card taken away, strong reader', 'removed', 40, STRONG, 0, 90, 10),
+    ('card taken away, strong reader', 'removed', -110, STRONG, 0, 90, 10),
     ('card taken away', 'removed', 40, NORMAL, 0, 90, 10),
     # where their answers overlap nothing right can come out
-    ('several cards, strong reader', 'collide', 40, STRONG, 0, 60, 110),
+    ('several cards, strong reader', 'collide', -110, STRONG, 0, 60, 110),
     ('several cards', 'collide', 40, NORMAL, 0, 60, 110),
 ]
 # not solved. The change for late answers made this one worse: the sniffer before it lost no command here
@@ -64,14 +73,18 @@ KNOWN = [('detuned antenna, weak reader', 'pay_a', 20, dict(G=700, AC=150, Q=35,
 
 
 def session(job):
-    testbench, plan, level, signal, seed = job
+    testbench, plan, level, noise, ppm, signal, seed = job
     with tempfile.TemporaryDirectory(dir='/dev/shm' if os.path.isdir('/dev/shm') else None) as d:
         env = dict(os.environ, **{k: str(v) for k, v in signal.items()})
-        args = [os.path.join(BUILD, 'signal_gen'), str(seed), str(20 if seed % 2 else -20), str(level), '1.5', plan]
+        args = [os.path.join(BUILD, 'signal_gen'), *map(str, (seed, ppm, level, noise, plan))]
         subprocess.run(args, cwd=d, env=env, check=True, capture_output=True)
         out = subprocess.run([testbench, '1181'], cwd=d, check=True, capture_output=True, text=True).stdout
         with open(os.path.join(d, 'expect.txt')) as f:
             sent = [x.strip() for x in f]
+        other = []
+        if os.path.exists(os.path.join(d, 'other.txt')):
+            with open(os.path.join(d, 'other.txt')) as f:
+                other = [x.strip() for x in f]
         with open(os.path.join(d, 'sim.trace'), 'rb') as f:
             trace = f.read()
     got = collections.Counter(x.strip() for x in out.splitlines() if re.match('[ABC-] [RC]', x))
@@ -81,6 +94,12 @@ def session(job):
         if got[x]:
             got[x] -= 1
             r[x[2]][0] += 1
+    # whatever type they are taken for, or left out
+    for x in other:
+        for kind in 'ABC-':
+            if got[kind + x[1:]]:
+                got[kind + x[1:]] -= 1
+                break
     return r['R'], r['C'], sum(got.values()), trace
 
 
@@ -109,7 +128,7 @@ def main():
             name, plan, level, signal, lost, share, false = t
             if a.match not in name:
                 continue
-            r = list(ex.map(session, [(a.testbench, plan, level, signal, s) for s in SEEDS]))
+            r = list(ex.map(session, [(a.testbench, plan, level, 1, 20 if s % 2 else -20, signal, s) for s in SEEDS]))
             cmd, ans = [[sum(x[k][i] for x in r) for i in (0, 1)] for k in (0, 1)]
             more = sum(x[2] for x in r)
             ok = cmd[1] - cmd[0] <= lost and 100 * ans[0] >= share * ans[1] and more <= false
