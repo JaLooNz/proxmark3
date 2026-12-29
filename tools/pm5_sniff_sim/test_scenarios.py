@@ -69,6 +69,9 @@ TESTS = [
     # closer by, at both limits of the ADC: the FPGA must not take the card for the reader
     ('phone, at the limits', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=1, SHAPE=1, ppm=-62), 0, 97, 1),
     ('phone, at the limits, second', 'pay_a', 0, dict(STRONG, LATE=8, REC=254, WAVE=1, SHAPE=2, ppm=62), 0, 97, 1),
+    # a phone where nothing is cut off, at the PM5 on 2026-12-29. With the time the ARM takes: test_arm.py
+    ('phone, 22 to 256 bytes', 'lengths', 0, dict(STRONG, LATE=8, WAVE=0.8, ppm=-62), 0, 100, 0),
+    ('phone, idle rounds', 'rounds', 0, dict(STRONG, ROUNDS=4, WAVE=0.8, ppm=-62), 0, 100, 0),
     ('type A card, slow subcarrier', 'pay_a', -110, dict(STRONG, LATE=8, REC=254, FADE=32), 0, 95, 3),
     ('type A payment, noise', 'pay_a', -40, dict(STRONG, LATE=8, REC=254, noise=8), 0, 97, 3),
     ('card taken away, strong reader', 'removed', -110, STRONG, 0, 90, 10),

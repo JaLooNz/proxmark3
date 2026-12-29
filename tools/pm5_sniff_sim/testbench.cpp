@@ -30,7 +30,7 @@
 extern "C" {
 void decoder_init(void);
 int decoder_word(unsigned w);
-int decoder_read(const unsigned short* ring, unsigned at, int* rate);
+int decoder_read(const unsigned short* ring, unsigned at, int* rate, double* time);
 void decoder_lost(unsigned n);
 void decoder_end(void);
 }
@@ -87,8 +87,10 @@ int main(int c, char** v) {
     size_t rate_at = 0, begin = 0, prev = 0;
     bool away = false;
     unsigned sh = 0, bad = 0;
-    // COST: carrier cycles that the ARM takes for a word, it reads them from the ring of its DMA then. Without it has all the time
-    const double cost = getenv("COST") ? atof(getenv("COST")) : 0;
+    // COST: carrier cycles that the ARM takes for a word, it reads them from the ring of its DMA then. Without it has all the time.
+    // ARM: it takes as long as that of a PM5, times this. See TIMES in make_decoder.py
+    const double arm = getenv("ARM") ? atof(getenv("ARM")) : 0;
+    const double cost = arm ? arm : getenv("COST") ? atof(getenv("COST")) : 0;
     static unsigned short ring[512];
     unsigned at = 0;
     double busy = 0;
@@ -99,11 +101,12 @@ int main(int c, char** v) {
         }
         while (cost && busy <= i) {
             int c;
-            const int n = decoder_read(ring, at, &c);
+            double time = 0;
+            const int n = decoder_read(ring, at, &c, &time);
             if (n == 0) {
                 break;
             }
-            busy = (busy > i - 1. ? busy : i) + (n > 1 ? 2 + n / 16. : 1) * cost;
+            busy = (busy > i - 1. ? busy : i) + (arm ? arm * time : (n > 1 ? 2 + n / 16. : 1) * cost);
         }
         for (int h = 1; h >= 0; h--) {
             d->ck_1356meg = h;

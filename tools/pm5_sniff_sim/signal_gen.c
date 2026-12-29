@@ -45,12 +45,13 @@
 //   FADE   time constant of the card's subcarrier in cycles, it does not start and stop at once (0)
 //   WAVE   type A card at 106 kbit/s: 1 is the measured signal of a phone, more is stronger. card_level does not count then (0).
 //          The limits of the ADC cut it off. SHAPE 0 is that signal, 1 and 2 are the phone closer by, at the limits already
-//   SOON, LATE  ms, how late the card answers in the plans pay_a and pay_b (a quarter of LATE, 8)
+//   SOON, LATE  ms, how late the card answers in the plans pay_a, pay_b and lengths (a quarter of LATE, 8)
 //   REC    bytes, their records have a random length up to this (fixed lengths)
 //   POLL, OFF, SILENT  ms, of the plan polling: from one polling command to the next (10.5), the field is off (7.5) once a
 //          round, and nothing is sent with the field on (40)
 //   ORDER  what it sends in a round: B and b REQB with one slot and with two, A WUPA, each with the VASUP of its type, a REQA,
 //          C a FeliCa polling (BbBbBbAABbBbBbAA). ROUNDS how many (1)
+//   ROUNDS, QUIET  how many rounds in the plan rounds (10), ms from one to the next (88)
 //   RISE   ms, time constant of the field that comes back (0, at once)
 //   TIME   ms, room for the signal (383)
 //   NORATE 1: the card does not answer when higher rates are asked for, both stay at 106 kbit/s
@@ -1378,6 +1379,44 @@ static int record(uint8_t* f, int n) {
     f[k++] = 0x00;
     return k;
 }
+// An exchange with answers of certain lengths, with their CRC. The bytes are made up
+static void scenario_lengths(void) {
+    static const int LENGTHS[] = {22, 37, 46, 74, 119, 134, 163, 191, 256};
+    uint8_t f[260];
+    activate_a(4, 1, 1);
+    take_time();
+    now += 12000;
+    for (int i = 0; i < 9; i++) {
+        reader_a(BYTES(0x02 | (i & 1), 0x00, 0xB2, i + 1, 0x0C, 0x00), 1, 0, 1);
+        f[0] = 0x02 | (i & 1);
+        card_a(f, 1 + record(f + 1, LENGTHS[i] - 2), 1);
+        gap();
+    }
+    late = 0;
+}
+// What a PC/SC reader does with a card that stays on it: it selects it, is silent, sends a WUPA that a selected card does not answer,
+// halts it and starts again. The field stays on. QUIET: ms from round to round
+static void scenario_rounds(void) {
+    keep_times = 0;             // it keeps its own
+    for (int i = env("ROUNDS", 10); i > 0; i--) {
+        const double t = now;
+        reader_a(BYTES(0x52), 0, 7, 1);
+        card_a(BYTES(0x04, 0x00), 0);
+        gap();
+        reader_a(BYTES(0x93, 0x20), 0, 0, 1);
+        const uint8_t uid[5] = {0x08, 0x11 * (i % 15), 0x22, 0x33, 0x08 ^ 0x11 * (i % 15) ^ 0x22 ^ 0x33};
+        card_a(uid, 5, 0);
+        gap();
+        const uint8_t sel[7] = {0x93, 0x70, uid[0], uid[1], uid[2], uid[3], uid[4]};
+        reader_a(sel, 7, 1, 0, 1);
+        card_a(BYTES(0x20), 1);
+        now = t + (env("QUIET", 88) - 10) * MS;
+        reader_a(BYTES(0x52), 0, 7, 1);
+        now += 2.4 * MS;
+        reader_a(BYTES(0x50, 0x00), 1, 0, 1);
+        now = t + env("QUIET", 88) * MS;
+    }
+}
 static int some_length(int n) {
     const int most = env("REC", 0);
     return most ? (int)uniform(12, most) : n;
@@ -1627,6 +1666,10 @@ int main(int c, char** v) {
         scenario_collide();
     } else if (!strcmp(pl, "felica")) {
         felica_txn();
+    } else if (!strcmp(pl, "lengths")) {
+        scenario_lengths();
+    } else if (!strcmp(pl, "rounds")) {
+        scenario_rounds();
     } else if (!strcmp(pl, "pay_a")) {
         scenario_pay_a();
     } else if (!strcmp(pl, "pay_b")) {
