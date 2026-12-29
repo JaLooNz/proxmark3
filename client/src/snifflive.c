@@ -285,6 +285,16 @@ int sniff_live_print(sniff_live_state_t *s) {
     uint32_t next;
     const tracelog_hdr_t *hdr;
     while (lines && (hdr = GetTraceRecord(s->at, &next)) != NULL) {
+        if (TRACELOG_IS_FIELD(hdr)) {
+            // a reader that polls may turn its field off in between, that is no news
+            if (s->opt.all || (s->held == false && s->polls == 0)) {
+                PrintTraceRecord(s->at, s->protocol, s->opt.us);
+                lines--;
+            }
+            s->field_records = true;
+            s->at = next;
+            continue;
+        }
         if (s->opt.all == false && is_poll(hdr, s->held || s->polls)) {
             // the one before had no answer
             drop_held(s);
@@ -306,7 +316,8 @@ int sniff_live_print(sniff_live_state_t *s) {
     }
     tell_polls(s, false);
     tell_signal(s, waits, pinned, level);
-    if (lines) {
+    // the trace of a newer firmware has it
+    if (lines && s->field_records == false) {
         tell_field(s, field, field_at);
     }
     return (lines == 0) ? 1 : 0;

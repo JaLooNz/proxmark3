@@ -328,6 +328,26 @@ int main(void) {
             result(name, words in text if words else 'too' not in text)
         text, _ = client(Device(caps, wire(1, more=3)[0]), 'hf abc sniff --live; hf abc list -1', d)
         result('reader field is told', 'Reader field is on' in text and 'mV' not in text and len(lines(text)) == 2 * n)
+
+        # 1 and 8 ms after the last frame the field goes off and on, records without data
+        with open(trace, 'rb') as f:
+            frames = f.read()
+        at = last = 0
+        while at < len(frames):
+            last, _, size = struct.unpack_from('<IHH', frames, at)
+            size &= 0x7FFF
+            at += 8 + size + max(1, (size + 7) // 8)
+        resets = os.path.join(d, 'resets')
+        with open(resets, 'wb') as f:
+            f.write(frames)
+            for ms, on in ((5, 0), (12, 1)):
+                f.write(struct.pack('<IHHB', last + ms * 13560, 0, 0, on))
+            f.write(frames)
+        text, _ = client(Device(caps, wire(1, records=resets, more=3)[0]), 'hf abc sniff --live; hf abc list -1', d)
+        result(
+            'field off and on in the trace',
+            text.count('| RF OFF') == 2 and text.count('| RF ON (off for 7.0 ms)') == 2 and 'Reader field' not in text and 'empty trace' not in text,
+        )
         text, _ = client(Device(caps, one), 'hf abc sniff -f ' + file, d)
         result('--file without --live', 'This needs' in text)
 

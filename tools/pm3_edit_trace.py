@@ -7,7 +7,7 @@ Binary record format (tracelog_hdr_t, include/pm3_cmd.h):
   [2]  duration   uint16 LE  — frame duration in same units
   [2]  flags      uint16 LE  — bits[14:0] = data_len, bit[15] = isResponse
   [N]  data       data_len bytes
-  [P]  parity     ceil(data_len/8) bytes, bit j of byte i = odd-parity of data[i*8+j]
+  [P]  parity     ceil(data_len/8) bytes, at least 1, bit j of byte i = odd-parity of data[i*8+j]
 
 Usage:
   python3 pm3_edit_trace.py <file.trace>          # interactive editor
@@ -43,8 +43,8 @@ HDR_SIZE = 8  # 4 + 2 + 2
 # ---------------------------------------------------------------------------
 
 def parity_len(data_len: int) -> int:
-    """ceil(data_len/8) parity bytes; 0 for empty frames."""
-    return (data_len + 7) // 8
+    """ceil(data_len/8) parity bytes; 1 for a record without data."""
+    return max(1, (data_len + 7) // 8)
 
 
 def compute_parity(data: bytes) -> bytes:

@@ -3,6 +3,9 @@ All notable changes to this project will be documented in this file.
 This project uses the changelog in accordance with [keepchangelog](http://keepachangelog.com/). Please use this to write notable changes, which is not the same as git commit log...
 
 ## [unreleased][unreleased]
+- Added `hf 14ab sniff` / `hf abc sniff` put the reader's field going off and on in the trace, `trace list` shows them - PM5
+- Fixed `hf 14ab sniff` / `hf abc sniff` - the reader's field going off was missed while there was noise to decode and with spikes on the antenna - PM5
+- Changed `hf abc sniff`, `hf 14ab sniff` - PM5, tells when data was lost because the ARM was too slow (@JaLooNz)
 - Added `hf abc signal` - tells levels, timing, clock difference of reader and card from a raw `hf sniff` recording, and what will go wrong in a sniff (@JaLooNz)
 - Changed `hf abc sniff --live`, `hf 14ab sniff --live` - the PM5 stops the sniff when nobody takes the frames for 5 s, as after the client was killed (@JaLooNz)
 - Fixed `hf abc sniff --live` and `hf 14ab sniff --live` - they showed nothing and ignored Enter at a reader that polls without a pause (@JaLooNz)

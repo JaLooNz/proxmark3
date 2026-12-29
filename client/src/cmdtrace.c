@@ -677,6 +677,32 @@ static uint8_t trace_14ab_protocol(const tracelog_hdr_t *hdr, uint8_t *frame, ui
     return gs_14ab_protocol;
 }
 
+// when the reader's field went off, for the time until it is back
+static uint32_t gs_field_off = 0;
+static bool gs_field_off_known = false;
+
+static void print_field(const tracelog_hdr_t *hdr, uint32_t first, bool use_us) {
+    char text[40] = "RF OFF";
+    if (TRACELOG_FIELD_ON(hdr)) {
+        if (gs_field_off_known) {
+            snprintf(text, sizeof(text), "RF ON (off for %.1f ms)", (hdr->timestamp - gs_field_off) / 13560.0);
+        } else {
+            snprintf(text, sizeof(text), "RF ON");
+        }
+    }
+    gs_field_off_known = (TRACELOG_FIELD_ON(hdr) == false);
+    gs_field_off = hdr->timestamp;
+
+    const int64_t time = (int64_t)hdr->timestamp - first;
+    char at[24];
+    if (use_us) {
+        snprintf(at, sizeof(at), "%10.1f", (float)time / 13.56);
+    } else {
+        snprintf(at, sizeof(at), "%10" PRId64, time);
+    }
+    PrintAndLogEx(NORMAL, " %s | %10s |     |%-72s |     | " _CYAN_("%s"), at, "", "", text);
+}
+
 static uint32_t printTraceLine(uint32_t tracepos, uint32_t traceLen, uint8_t *trace, uint8_t protocol, bool showWaitCycles, bool markCRCBytes, uint32_t *prev_eot, bool use_us,
                                const uint64_t *mfDicKeys, uint32_t mfDicKeysCount) {
     // sanity check
@@ -703,6 +729,11 @@ static uint32_t printTraceLine(uint32_t tracepos, uint32_t traceLen, uint8_t *tr
                       traceLen
                      );
         return traceLen;
+    }
+
+    if (TRACELOG_IS_FIELD(hdr)) {
+        print_field(hdr, first_hdr->timestamp, use_us);
+        return tracepos + TRACELOG_HDR_LEN + TRACELOG_PARITY_LEN(hdr);
     }
 
     if (protocol == PROTO_14443AB) {
@@ -1832,6 +1863,7 @@ bool AppendTraceBuffer(const uint8_t *records, uint32_t len) {
 void PrintTraceStart(uint8_t protocol, bool use_us) {
     gs_14ab_protocol = ISO_14443A;
     gs_topaz_14a_exchange = false;
+    gs_field_off_known = false;
     annotateFelica_init();
     PrintAndLogEx(INFO, _YELLOW_("ISO14443A / ISO14443B%s") " - all times are in %s", (protocol == PROTO_ABC) ? " / FeliCa" : "", use_us ? "microseconds" : "carrier periods (1/13.56MHz)");
     PrintAndLogEx(NORMAL, "");
@@ -2213,6 +2245,7 @@ int CmdTraceList(const char *Cmd) {
             ClearAuthData();
         }
         gs_topaz_14a_exchange = false;
+        gs_field_off_known = false;
 
         // reset hitag state  machine
         if (protocol == PROTO_HITAG1 || protocol == PROTO_HITAG2 || protocol == PROTO_HITAGS || protocol == PROTO_HITAGU) {

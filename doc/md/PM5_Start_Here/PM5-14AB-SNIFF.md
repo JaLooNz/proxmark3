@@ -451,15 +451,33 @@ a card the same commands came with and without `--live`. Pending: the same compa
   the sniffer never waits. `bwm_fwd_writebuffer_sync()`, which the other commands use, would wait for up to 1 s.
 - `client/src/snifflive.c`: the communication thread stores the frames, so a console that is slow or frozen loses none.
 - The packets are `CMD_HF_ISO14443AB_LIVE` with `sniff_live_t` and whole trace records, see `include/pm3_cmd.h`.
-- `armsrc/sniff_field.c`: the ADC of the processor measures the antenna while the decoders are idle, 16 conversions of some 20 us, the
-  strongest counts. On from 1.0 V, off below 0.7 V, a step from a change of 0.2 V and an eighth. The voltage
+- `armsrc/sniff_field.c`: the ADC of the processor measures the antenna, a conversion takes some 20 us. When 11 of the last 16 say
+  so the field came or went, so single spikes of an antenna without a field and the pauses of a reader change nothing. On from 1.0 V. Off below
+  an eighth of the field, but no more than 1.0 V and no less than 0.7 V. A step is a change of 0.2 V and an eighth. The voltage
   depends on the place and the tuning of the antenna, it is good for steps but no field strength: the client tells on and off only. The changes stand behind the records of
   a packet, with the time of the trace: `sniff_field_t`. Clients that do not know them skip them. The time is that of the first or last
-  conversion with a field, right to about 0.1 ms. A field that is off for less than 0.4 ms
-  is not seen. The limits are from the driver's scale. On a PM5 they are **not good enough yet**: at a reader that turns its field off for 7 to 13 ms
-  once a round most of that was missed. The sensor is read only when the decoders are idle, and without a field it has spikes above 0.7 V. With the
-  field it reads about 30 V. A summary comes at the end of every sniff.
+  conversion with a field, right to some 0.1 ms, and the voltage takes about 1 ms to rise. A summary comes at the end of every sniff.
+
 - After 316 s the 32 bit time stamps start over. The list shows that, `trace export` counts on.
+
+### The field of the reader in the trace
+
+Going off and on is a record of the trace as well, with and without `--live`. The list shows them:
+
+```
+     549789 |            |     |                                                    |     | RF OFF
+     647421 |            |     |                                                    |     | RF ON (off for 7.2 ms)
+```
+
+Such a record has a time stamp, no duration, no data and one byte where the parity is: 1 for on, 0 for off (`TRACELOG_IS_FIELD` in
+`include/pm3_cmd.h`). A field that is there from the start gives none. `trace export` passes over them. Older clients list
+them as `<empty trace - possible error>`. The live view leaves them out between polling commands, `--all` shows them.
+
+Voltages measured with one PM5 at one reader: 30 V with the field, not less than 23 V in its frames, 0.56 to 0.59 V without it and spikes of
+0.75 to 0.85 V. How many spikes there are while a reader polls was not measured, nor a weak field.
+At a second reader without a card the detection found all three off periods of each round, 5.1 to 5.4 ms, as in the raw signal.
+**A weak field and a reader further away are tested in simulation only**, with fields from 1.3 to 30 V, off for 5.1 ms and more: with a spike in one
+of four samples no change is missed or made up. The version before it missed most of the off periods on that PM5.
 
 `tools/pm5_sniff_sim/test_live.py` tests both ends without a device: the sender against a host that is slow, stalls or
 does not read and against a wireless module that stalls, drops frames or answers no more, the client against a stand-in for the device.

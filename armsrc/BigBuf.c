@@ -372,6 +372,34 @@ bool RAMFUNC LogTrace(const uint8_t *btBytes, uint16_t iLen, uint32_t timestamp_
     return true;
 }
 
+// The reader's field came or went, see TRACELOG_IS_FIELD
+bool RAMFUNC LogTraceField(bool on, uint32_t timestamp) {
+    if (s_tracing == false) {
+        return false;
+    }
+
+    const uint32_t max_trace_len = BigBuf_max_traceLen();
+    if (s_trace_len >= max_trace_len || TRACELOG_HDR_LEN + 1 >= max_trace_len - s_trace_len) {
+        // the next frame finds that out as well, and is counted
+        return false;
+    }
+
+    if (s_trace_origin_valid == false) {
+        s_trace_origin = timestamp;
+        s_trace_origin_valid = true;
+    }
+
+    tracelog_hdr_t *hdr = (tracelog_hdr_t *)(BigBuf_get_addr() + s_trace_len);
+    // never before the first record
+    hdr->timestamp = (timestamp < s_trace_origin) ? 0 : timestamp - s_trace_origin;
+    hdr->duration = 0;
+    hdr->data_len = 0;
+    hdr->isResponse = false;
+    hdr->frame[0] = on;
+    s_trace_len += TRACELOG_HDR_LEN + 1;
+    return true;
+}
+
 // specific LogTrace function for ISO15693: the duration needs to be scaled because otherwise it won't fit into a uint16_t
 bool LogTrace_ISO15693(const uint8_t *bytes, uint16_t len, uint32_t ts_start, uint32_t ts_end, const uint8_t *parity, bool reader2tag) {
     uint32_t duration = ts_end - ts_start;
