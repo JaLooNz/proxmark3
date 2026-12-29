@@ -153,7 +153,7 @@ flowchart TB
         b4["Learns the noise,<br/>waits for a start bit"]
         d4["<b>✕ dropped, silent</b><br/>🟢 Answers too weak<br/>for it ▲ (13) ○"]
         b5["Manchester decoding:<br/>compares the halves<br/>of a 🔵 bit"]
-        d5["<b>✕ dropped, silent</b><br/>🔵 X<br/>after the 8th byte ▲ (20)"]
+        d5["<b>✕ dropped, silent</b><br/>🔵 Each bit’s strength (live:<br/>the sums stay), signal<br/>in both halves after<br/>the 8th byte ▲ (20)"]
         b6["Follows the clock,<br/>bytes and parity,<br/>ends without subcarrier"]
         d6["<b>✕ dropped, counted</b><br/>🟢 Pieces of 1 to 3 bits,<br/>mostly noise"]
         b7["Live: adds up strength,<br/>what is left after a bit,<br/>how far the bits move ○"]
