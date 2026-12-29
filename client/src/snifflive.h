@@ -35,7 +35,6 @@ typedef struct {
 } sniff_live_options_t;
 
 typedef struct {
-    uint8_t protocol;       // PROTO_14443AB or PROTO_ABC
     sniff_live_options_t opt;
     FILE *f;
     uint32_t missing;       // packets that did not get here, as told so far
@@ -56,7 +55,7 @@ typedef struct {
 // console where text is selected for one, the frames get in
 void sniff_live_packet(const PacketResponseNG *resp);
 
-int sniff_live_start(sniff_live_state_t *s, uint8_t protocol, const sniff_live_options_t *opt);
+int sniff_live_start(sniff_live_state_t *s, const sniff_live_options_t *opt);
 // Prints some of the frames that wait. 1 if there were any, 0 if not, PM3_EMALLOC
 int sniff_live_print(sniff_live_state_t *s);
 void sniff_live_end(sniff_live_state_t *s, bool ok, const char *group);

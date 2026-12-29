@@ -117,9 +117,8 @@ void sniff_live_packet(const PacketResponseNG *resp) {
     pthread_mutex_unlock(&gs_live.mutex);
 }
 
-int sniff_live_start(sniff_live_state_t *s, uint8_t protocol, const sniff_live_options_t *opt) {
+int sniff_live_start(sniff_live_state_t *s, const sniff_live_options_t *opt) {
     memset(s, 0, sizeof(*s));
-    s->protocol = protocol;
     s->opt = *opt;
 
     if (strlen(opt->file)) {
@@ -155,7 +154,7 @@ int sniff_live_start(sniff_live_state_t *s, uint8_t protocol, const sniff_live_o
     pthread_mutex_unlock(&gs_live.mutex);
 
     ClearTraceBuffer();
-    PrintTraceStart(protocol, opt->us);
+    PrintTraceStart(opt->us);
     return PM3_SUCCESS;
 }
 
@@ -296,10 +295,10 @@ int sniff_live_print(sniff_live_state_t *s) {
             }
             tell_polls(s, true);
             if (s->held) {
-                PrintTraceRecord(s->held_at, s->protocol, s->opt.us);
+                PrintTraceRecord(s->held_at, s->opt.us);
                 s->held = false;
             }
-            PrintTraceRecord(s->at, s->protocol, s->opt.us);
+            PrintTraceRecord(s->at, s->opt.us);
             lines--;
         }
         s->at = next;

@@ -540,7 +540,7 @@ add_custom_command(
 )
 
 # ---------------- 3b. Create pm5_sniff_bit.o ----------------
-#  The PM5 sniffer images as _binary_obj_pm5_sniff_bin_start / _end (hf 14a sniff) and pm5_hf_abc (hf 14ab sniff), in flash, linked
+#  The PM5 sniffer images as _binary_obj_pm5_sniff_bin_start / _end (hf 14a sniff) and pm5_hf_abc (hf abc sniff), in flash, linked
 #  as objects
 if (PM5 AND NOT "${PM5_SNIFF_IMAGE}" STREQUAL "")
     set(PM5_SNIFF_O)

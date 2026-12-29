@@ -16,7 +16,7 @@
 // HF side of the combined ISO14443-A/B and FeliCa sniffer image (fpga_pm5_hf_abc)
 //
 // Built with `make -C fpga fpga_pm5_hf_abc`, embedded in the firmware and loaded
-// into the FPGA's SRAM by `hf 14ab sniff` and `hf abc sniff`. It takes the place of
+// into the FPGA's SRAM by `hf abc sniff`. It takes the place of
 // fpga_pm5_hf.v: one major mode and nothing that transmits, the image in the
 // FPGA's flash runs all the others.
 //-----------------------------------------------------------------------------
@@ -137,9 +137,10 @@ hi_iso14443ab_demod demod(
     .tag_level  (tag_level)
 );
 
-wire ab_poll, c_sync, c_push, c_bit, c_fast;
+wire ab_poll, c_busy, c_sync, c_push, c_bit, c_fast;
 reg type_c = 1'b0, c_start = 1'b0;
 reg [5:0] c_bits = 6'd1;
+reg [1:0] c_hold = 2'd0;         // words until the last bits are out
 
 hi_iso14443ab sniff(
     .clk           (ck_1356meg),
@@ -172,19 +173,19 @@ hi_iso14443ab sniff(
     .locked        (),
     .type_b        (type_b),
     .poll          (ab_poll),
-    .other_poll    (c_sync),
     .other_on      (type_c),
     .other_word    ({2'b01, c_start, c_fast, c_bits})
 );
 
-// FeliCa, conf_word[0]. Its sync code takes the card side of the words over, a polling command of
-// type A or B takes it back. The words have
+// FeliCa, conf_word[0]. Its sync code takes the card side of the words over until the frame ends, or a
+// polling command of type A or B comes. Then type A or B goes on where it was, at its bit rates. The words have
 //   [9:8] = 01, [7] a sync code came, [6] 424 kbit/s, [5:0] bits after it: a 1, then up to 5 bits
 hi_flite_sniff flite(
     .clk           (ck_1356meg),
     .enable        (enable & conf_word[0]),
     .adc_d         (adc_half),
     .sync          (c_sync),
+    .busy          (c_busy),
     .push          (c_push),
     .push_bit      (c_bit),
     .fast          (c_fast)
@@ -196,6 +197,12 @@ begin
         type_c <= 1'b0;
     else if (c_sync)
         type_c <= 1'b1;
+    else if (~c_busy && c_hold == 2'd0)
+        type_c <= 1'b0;
+    if (c_sync | c_busy)
+        c_hold <= 2'd2;
+    else if (cnt == 6'd4 && c_hold != 2'd0)
+        c_hold <= c_hold - 1'b1;
     if (cnt == 6'd3)
     begin
         c_start <= c_sync;

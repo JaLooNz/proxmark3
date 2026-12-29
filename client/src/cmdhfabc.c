@@ -22,7 +22,6 @@
 #include "cmdtrace.h"
 #include "comms.h"
 #include "pm3_cmd.h"
-#include "protocols.h"
 #include "snifflive.h"
 #include "ui.h"
 #include "util.h"
@@ -40,11 +39,8 @@ static int CmdHFABCSniff(const char *Cmd) {
                   "Sniff a reader that polls for ISO14443-A, B and FeliCa, and the cards that answer it.\n"
                   "The card side follows the last polling command: REQA / WUPA / VASUP-A or REQB / WUPB / VASUP-B.\n"
                   "Nothing is recorded before the first one. FeliCa frames at 212 / 424 kbit/s are, each on its own.\n"
-                  "After a FeliCa frame type A and B wait for the next polling command. Where FeliCa comes in the middle of\n"
-                  "a type A or B session, `--ab` ignores it and the session goes on.\n"
                   "Use `hf abc list` to view collected data, `hf abc list -1` after a sniff with `--live`.",
                   "hf abc sniff\n"
-                  "hf abc sniff --ab             -> ISO14443-A and B only\n"
                   "hf abc sniff --live           -> show the frames as they come\n"
                   "hf abc sniff --live --us -f mysniff    -> times in us, and a file that has all of it whatever happens"
                  );
@@ -54,7 +50,6 @@ static int CmdHFABCSniff(const char *Cmd) {
         arg_lit0("a", "all", "live: show polling commands without an answer too, not their number"),
         arg_lit0("u", "us", "live: times in microseconds"),
         arg_str0("f", "file", "<fn>", "live: write the frames to this file as they come"),
-        arg_lit0(NULL, "ab", "ISO14443-A and B only, ignore FeliCa"),
         arg_param_end
     };
     CLIExecWithReturn(ctx, Cmd, argtable, true);
@@ -64,7 +59,6 @@ static int CmdHFABCSniff(const char *Cmd) {
     opt.us = arg_get_lit(ctx, 3);
     int fnlen = 0;
     CLIParamStrToBuf(arg_get_str(ctx, 4), (uint8_t *)opt.file, FILE_PATH_SIZE, &fnlen);
-    const bool felica = (arg_get_lit(ctx, 5) == false);
     CLIParserFree(ctx);
 
     const bool live = opt.on;
@@ -74,13 +68,13 @@ static int CmdHFABCSniff(const char *Cmd) {
     }
     sniff_live_state_t s;
     if (live) {
-        const int res = sniff_live_start(&s, PROTO_ABC, &opt);
+        const int res = sniff_live_start(&s, &opt);
         if (res != PM3_SUCCESS) {
             return res;
         }
     }
 
-    uint8_t flags = (felica ? SNIFF_14443AB_FELICA : 0) | (live ? SNIFF_14443AB_LIVE : 0);
+    uint8_t flags = SNIFF_14443AB_FELICA | (live ? SNIFF_14443AB_LIVE : 0);
     PacketResponseNG resp;
     clearCommandBuffer();
     SendCommandNG(CMD_HF_ISO14443AB_SNIFF, &flags, sizeof(flags));

@@ -188,6 +188,7 @@ static struct {
     uint8_t mask[SNIFF14AB_COLL_BYTES];     // of the answer being received
     uint16_t prev;          // word before this one
     felica_sniff_t fel;
+    bool in_felica;             // the FPGA sends the bits of a FeliCa frame, type and rates are those of before
     uint8_t type;
     bool tag_active;
     bool reader_a_active;
@@ -905,6 +906,15 @@ static RAMFUNC bool sniff14ab_soft_word(uint16_t w2) {
     return res;
 }
 
+// Frames of type A and B that were not complete go, the type and the bit rates stay
+static void sniff14ab_forget(void) {
+    Uart14aReset();
+    Demod14aReset();
+    sniff14ab_ub_reset();
+    sniff14ab_soft_reset();
+    sniff14ab_hbr_reset();
+}
+
 // Process one word from the FPGA. Returns false when the trace is full
 static RAMFUNC bool sniff14ab_word(uint16_t w) {
 
@@ -943,11 +953,24 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
     if (hbr == false && (w & 0x0300) == 0x0100) {
         type = SNIFF14AB_C;
         res &= FelicaSniffWord(&s_ab.fel, w, s_ab.words * SNIFF14AB_WORD);
-        s_ab.tag_active = s_ab.fel.active;
+        if (s_ab.in_felica == false) {
+            // what type A and B made of the preamble
+            s_ab.in_felica = true;
+            sniff14ab_forget();
+        }
+        s_ab.tag_active = true;
+    } else if (s_ab.in_felica) {
+        // type A or B goes on where it was, a frame cut short ends here
+        while (s_ab.fel.active) {
+            res &= FelicaSniffWord(&s_ab.fel, 1, s_ab.words * SNIFF14AB_WORD);
+        }
+        s_ab.in_felica = false;
+        sniff14ab_forget();
+        s_ab.tag_active = false;
     }
 
     // the FPGA switched. SNIFF14AB_NONE only comes before the first polling command
-    if (type != s_ab.type && type != SNIFF14AB_NONE) {
+    if (type != s_ab.type && type != SNIFF14AB_NONE && type != SNIFF14AB_C) {
         sniff14ab_select(type);
     }
 
@@ -961,7 +984,7 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
         }
         // the type A decoders look back at the last word
         w = (w & 0xFFF0) | tag_a;
-    } else if (s_ab.hbr_seen) {
+    } else if (s_ab.hbr_seen && type != SNIFF14AB_C) {
         // the FPGA saw a polling command and went back to 106 kbit/s
         sniff14ab_rate_106();
     }
@@ -1089,7 +1112,7 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
 static RAMFUNC uint32_t sniff14ab_silence(const uint16_t *buf, uint32_t n, bool *full) {
     sniff14ab_soft_t *a = &s_ab.sa;
     const tUart14a *ua = GetUart14a();
-    if (s_ab.type != SNIFF14AB_A || s_ab.have_first || s_ab.rate_tag || s_ab.rate_rdr || s_ab.hbr_seen || s_ab.nego > 0 ||
+    if (s_ab.type != SNIFF14AB_A || s_ab.in_felica || s_ab.have_first || s_ab.rate_tag || s_ab.rate_rdr || s_ab.hbr_seen || s_ab.nego > 0 ||
             s_ab.nego_set || s_ab.idle <= SNIFF14AB_ANSWER || ua->state != STATE_14A_UNSYNCD || ua->fourBits != 0xFFFFFFFF) {
         return 0;
     }

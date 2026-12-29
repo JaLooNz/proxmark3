@@ -347,7 +347,7 @@ int main(void) {
             text, _ = client(Device(caps, f.read()), 'hf abc sniff --live', d)
         frames = int(r.stdout.split()[0])
         result('frames that came over BLE', sum('Rdr' in x or 'Tag' in x for x in lines(text)) == frames and 'lost' not in text, '%d frames' % frames)
-        text, _ = client(Device(caps, one), 'hf 14ab sniff', d)
+        text, _ = client(Device(caps, one), 'hf abc sniff', d)
         result('without --live as before', 'Done!' in text and not lines(text))
     sys.exit(1 if bad else 0)
 

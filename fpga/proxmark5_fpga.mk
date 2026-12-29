@@ -197,7 +197,7 @@ help:
 	@echo "#   all  - same as $(PM5_NAME)"
 	@echo "#   $(PM5_NAME)_release - Also copies the bitstream to $(PM5_RELEASE_DIR)"
 	@echo "#   fpga_pm5_sniff14a - the 14a sniffer image hf 14a sniff loads into SRAM"
-	@echo "#   fpga_pm5_hf_abc - the combined ISO14443-A/B/FeliCa sniffer image, hf 14ab sniff and hf abc sniff"
+	@echo "#   fpga_pm5_hf_abc - the combined ISO14443-A/B/FeliCa sniffer image, hf abc sniff"
 	@echo "#   clean - Keeps the bitstream but cleans intermediate build files"
 	@echo "#"
 	@echo "# Device: $(PM5_PART) (family $(PM5_FAMILY))"

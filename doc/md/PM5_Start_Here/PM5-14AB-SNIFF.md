@@ -1,18 +1,10 @@
 <a id="Top"></a>
 # PM5: sniffing ISO14443-A, B and FeliCa together
 
-`hf 14ab sniff` follows a reader that polls for both types. It listens to the reader for both
-all the time; the card side follows the last polling command (REQA, WUPA, VASUP-A or REQB, WUPB,
+`hf abc sniff` follows a reader that polls for ISO14443-A, B and FeliCa. It listens to the reader for all of
+them all the time; the card side follows the last polling command (REQA, WUPA, VASUP-A or REQB, WUPB,
 VASUP-B). A timeout, HLTA, HLTB, DESELECT or a field reset needs no special case: the next polling
 command switches, also in the middle of a card's answer.
-
-```
-hf 14ab sniff
-hf 14ab list
-trace export -t 14ab -f mytrace
-```
-
-`hf abc sniff` listens for FeliCa as well, in the same session:
 
 ```
 hf abc sniff
@@ -43,7 +35,7 @@ out of the PPS or ATTRIB and sets them once the card confirmed them. A polling c
 212 and 424 kbit/s, the rate is found per frame. Reader and card send the same frames and neither has
 a subcarrier, so there is one receiver for both, and it needs no polling command: it locks to the
 preamble, in either polarity, and starts with the sync code B2 4D. While a frame runs the type A and B
-decoders are off. A command has an even code and an answer an odd one, that is how the trace tells
+decoders are off. After it a type A or B session goes on where it was, at its bit rates and without a new polling command. A command has an even code and an answer an odd one, that is how the trace tells
 them apart. The time of a frame counts from 48 bits before the sync code; a longer preamble does not show.
 
 FeliCa was never tested with a card on a device. In simulation all frames came through at 212 and 424 kbit/s, 500 ppm off, with a modulation index of
@@ -52,7 +44,7 @@ Frames are lost with a card at the edge of the ADC's resolution and with an ante
 
 ## The FPGA image
 
-It fills 84 % of the FPGA. It is synthesized without wide multiplexers, the placer finds no end with them.
+It fills 85 % of the FPGA. It is synthesized without wide multiplexers, the placer finds no end with them.
 The firmware flash has no room for a third image, so this one replaces the one for A and B only.
 
 ## Results so far
@@ -255,7 +247,7 @@ card level it prints is in steps of the ADC and good for comparisons only.
 
 ## Live capture
 
-`hf abc sniff --live` and `hf 14ab sniff --live` show each frame as it comes, with the annotations of the list.
+`hf abc sniff --live` shows each frame as it comes, with the annotations of the list.
 Enter or the button stops. The frames are in the client then: `hf abc list -1`, `trace save -1`
 and `trace export -1 -t abc` work on them. A sniff may be longer than the memory of the device. It works over USB, BLE and Wi-Fi.
 

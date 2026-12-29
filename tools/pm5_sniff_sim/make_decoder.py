@@ -197,7 +197,7 @@ if 'sniff14ab_behind' in iso14443ab:
     lost = ('fprintf(stderr, "overruns %u, %u periods, buffer %u\\n", s_ab.overruns, s_ab.overrun_periods, s_ab.most_behind);')
 parts.append(TIMES + '''
 static uint8_t cur(void) {
-    return "-ABC"[s_ab.type == SNIFF14AB_A ? 1 : s_ab.type == SNIFF14AB_B ? 2 : s_ab.type == SNIFF14AB_NONE ? 0 : 3];
+    return "-ABC"[s_ab.in_felica ? 3 : s_ab.type == SNIFF14AB_A ? 1 : s_ab.type == SNIFF14AB_B ? 2 : s_ab.type == SNIFF14AB_NONE ? 0 : 3];
 }
 
 void decoder_init(void) {

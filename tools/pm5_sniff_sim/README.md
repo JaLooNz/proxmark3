@@ -18,6 +18,7 @@ make                                 # build/signal_gen, testbench
 ./bench.py -c before.json            # after a change: which conditions became better or worse
 ./test_scenarios.py                  # what a PM5 met at two readers, half a minute
 ./test_ranges.py                     # the same over ranges, `-v` tells where frames are lost, two minutes
+./test_felica.py                     # FeliCa in the middle of a type A or B session, half a minute
 ./test_live.py                       # live capture, needs the client
 ```
 
@@ -57,6 +58,7 @@ Instead of rates the plan can name a scenario, run it with `testbench 1181`:
 | `make_decoder.py` | takes the decoders out of the firmware sources |
 | `bench.py` | the conditions and the count of the frames |
 | `test_arm.py` | an ARM as slow as that of a PM5, see below |
+| `test_felica.py` | FeliCa in the middle of a type A or B session |
 | `test_scenarios.py` | the scenarios from real readers, see below |
 | `test_ranges.py` | the same with the signal, the times and the order of the polling drawn from ranges |
 | `test_live.py`, `live_host.c`, `live_air.c` | tests of `hf abc sniff --live`, sender and client, needs the client |
