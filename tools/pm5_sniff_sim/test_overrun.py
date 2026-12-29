@@ -54,26 +54,28 @@ def main():
                     return frames(f.read()), [int(x) for x in re.search(r'overruns (\d+), (\d+) periods, buffer (\d+)', r.stderr).groups()]
 
             want, _ = sniff(0)
-            # carrier cycles for a word: it takes 32 while a type A card may answer, else 64
-            for cost in (20, 31, 34, 40, 66, 75):
+            # carrier cycles for a word: it takes 32 while a type A card may answer, else 64. Much less for the words of a silence
+            for cost in (20, 40, 66, 75, 90):
                 got, (overruns, _, used) = sniff(cost)
                 left = collections.defaultdict(list)
                 for x in want:
                     left[x[:2]].append(x[2])
-                wrong, late = 0, 0
+                wrong, late, off = 0, 0, 0     # the same bytes come more than once: go by the time, as far as it is off
                 for x in got:
                     if left[x[:2]]:
-                        near = min(left[x[:2]], key=lambda t: abs(t - x[2]))
+                        near = min(left[x[:2]], key=lambda t: abs(t + off - x[2]))
                         left[x[:2]].remove(near)
-                        late = max(late, abs(near - x[2]))
+                        off = x[2] - near
+                        late = max(late, abs(off))
                     else:
                         wrong += 1
                 lost = sum(map(len, left.values()))
                 # none lost without a word about it, a broken frame or two at each hole, and the times stay
                 ok = (overruns > 0 or (lost == 0 and wrong == 0)) and (overruns == 0 or used == 511)
-                ok &= lost <= 4 * overruns and wrong <= overruns and late <= ROUND * max(1, overruns) / 8
-                ok &= cost > 31 or overruns == 0
-                ok &= cost < 75 or overruns > 0
+                ok &= lost <= 4 * overruns and wrong <= overruns and late <= ROUND * overruns / 2
+                # there is room for twice the time that a word is there for, as only a few need all of the decoders
+                ok &= cost > (60 if plan != 'pay_b' else 40) or overruns == 0
+                ok &= cost < 90 or overruns > 0
                 bad += not ok
                 print('%-8s %3d cycles a word: %3d overruns, %3d of %d frames lost, %2d wrong, times off by %5d cycles  %s' % (
                     plan, cost, overruns, lost, len(want), wrong, late, 'ok' if ok else 'FAILED'), flush=True)

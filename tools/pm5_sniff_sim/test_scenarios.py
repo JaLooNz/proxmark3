@@ -84,10 +84,12 @@ KNOWN = [('detuned antenna, weak reader', 'pay_a', 20, dict(G=700, AC=150, Q=35,
 def session(job):
     testbench, plan, level, noise, ppm, signal, seed = job
     with tempfile.TemporaryDirectory(dir='/dev/shm' if os.path.isdir('/dev/shm') else None) as d:
-        env = dict(os.environ, **{k: str(v) for k, v in signal.items()})
+        # by the way of the firmware, through the ring of its DMA. The bench does not stop the words there while the rates are set
+        ring = {'COST': '1'} if plan in ('pay_a', 'pay_b', 'polling', 'removed', 'pcsc', 'collide') else {}
+        env = dict(os.environ, **{k: str(v) for k, v in signal.items()}, **ring)
         args = [os.path.join(BUILD, 'signal_gen'), *map(str, (seed, ppm, level, noise, plan))]
         subprocess.run(args, cwd=d, env=env, check=True, capture_output=True)
-        out = subprocess.run([testbench, '1181'], cwd=d, check=True, capture_output=True, text=True).stdout
+        out = subprocess.run([testbench, '1181'], cwd=d, env=env, check=True, capture_output=True, text=True).stdout
         with open(os.path.join(d, 'expect.txt')) as f:
             sent = [x.strip() for x in f]
         other = []

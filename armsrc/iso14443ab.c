@@ -91,6 +91,7 @@ typedef struct {
     uint8_t par;
     uint16_t len;
     uint8_t rest;               // bits of an incomplete last byte
+    uint8_t low;                // amplitudes up to this can't make a start bit
     uint32_t need;              // four slots with less than this are no start bit
     bool many;                  // the command was for all cards, two may answer at once
     bool split;                 // it has a part of the UID that ends within a byte, the answer has the rest
@@ -679,11 +680,20 @@ static void sniff14ab_soft_begin(uint32_t first) {
 
 #define SOFT(n) (a->ring[(n) & (SOFT_RING - 1)])
 
+// 16 * sqrt(2) ^ n
+static const uint16_t soft_lin[16] RAMTABLE = {16, 23, 32, 45, 64, 91, 128, 181, 256, 362, 512, 724, 1024, 1448, 2048, 2896};
+
 // for the start bit, that has to be more than so many halves of the noise above it
 static void sniff14ab_soft_wait(uint32_t halves) {
     sniff14ab_soft_t *a = &s_ab.sa;
     a->state = 1;
     a->need = MAX(4 * 45, a->noise + halves * a->noise / 2);
+    // amplitudes that are too small for it, whatever comes with them: up to 7, for a test of four at once
+    uint8_t low = 0;
+    while (low < 7 && 4 * soft_lin[low + 1] < a->need) {
+        low++;
+    }
+    a->low = low;
 }
 
 static inline __attribute__((always_inline)) uint32_t sniff14ab_over(uint32_t v, uint32_t noise) {
@@ -692,10 +702,8 @@ static inline __attribute__((always_inline)) uint32_t sniff14ab_over(uint32_t v,
 
 // one slot, true when an answer is complete
 static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
-    // 16 * sqrt(2) ^ n
-    static const uint16_t lin[16] RAMTABLE = {16, 23, 32, 45, 64, 91, 128, 181, 256, 362, 512, 724, 1024, 1448, 2048, 2896};
     sniff14ab_soft_t *a = &s_ab.sa;
-    const uint16_t v = lin[amp];
+    const uint16_t v = soft_lin[amp];
     SOFT(a->slot) = v;
     const uint32_t n = a->slot++;       // this one
 
@@ -872,6 +880,31 @@ static RAMFUNC void sniff14ab_pinned(uint16_t w, uint8_t type, bool pinned) {
     }
 }
 
+// Four amplitudes of the card, the words of this period are in s_ab.words
+static RAMFUNC bool sniff14ab_soft_word(uint16_t w2) {
+    bool res = true;
+    sniff14ab_soft_t *a = &s_ab.sa;
+    for (int i = 12; i >= 0; i -= 4) {
+        if (sniff14ab_soft_slot((w2 >> i) & 0x0F) == false) {
+            continue;
+        }
+        if (sniff14ab_no_ack(a->len)) {
+            s_ab.fragments++;
+            continue;
+        }
+        const uint32_t bits = a->len * 9 - (a->rest ? 9 - a->rest : 0);
+        const uint32_t end = (s_ab.words + 1) * SNIFF14AB_WORD - i * 4 - ((a->slot - a->next + 8) * 16);
+        const uint32_t start = end - (a->next - 8 - a->start) * 16;
+        sniff14ab_store_collision(a->output, a->len, start);
+        res &= LogTrace(a->output, a->len, start, start + bits * 128 + 64 + 128, a->parity, false);
+        s_ab.frames_a++;
+        sniff14ab_level_add(a->level / 7, 0);      // to the unit of the others, by simulation
+        sniff14ab_nego_card(a->output, a->len, SNIFF14AB_A);
+    }
+    s_ab.tag_active = (a->state == 2);
+    return res;
+}
+
 // Process one word from the FPGA. Returns false when the trace is full
 static RAMFUNC bool sniff14ab_word(uint16_t w) {
 
@@ -1001,25 +1034,7 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
             sniff14ab_soft_reset();
             s_ab.tag_active = false;
         } else {
-            sniff14ab_soft_t *a = &s_ab.sa;
-            for (int i = 12; i >= 0; i -= 4) {
-                if (sniff14ab_soft_slot((w2 >> i) & 0x0F) == false) {
-                    continue;
-                }
-                if (sniff14ab_no_ack(a->len)) {
-                    s_ab.fragments++;
-                    continue;
-                }
-                const uint32_t bits = a->len * 9 - (a->rest ? 9 - a->rest : 0);
-                const uint32_t end = (s_ab.words + 1) * SNIFF14AB_WORD - i * 4 - ((a->slot - a->next + 8) * 16);
-                const uint32_t start = end - (a->next - 8 - a->start) * 16;
-                sniff14ab_store_collision(a->output, a->len, start);
-                res &= LogTrace(a->output, a->len, start, start + bits * 128 + 64 + 128, a->parity, false);
-                s_ab.frames_a++;
-                sniff14ab_level_add(a->level / 7, 0);      // to the unit of the others, by simulation
-                sniff14ab_nego_card(a->output, a->len, SNIFF14AB_A);
-            }
-            s_ab.tag_active = (a->state == 2);
+            res &= sniff14ab_soft_word(w2);
         }
 
     } else if (type == SNIFF14AB_A && s_ab.type == SNIFF14AB_A) {
@@ -1066,6 +1081,78 @@ static RAMFUNC bool sniff14ab_word(uint16_t w) {
     s_ab.prev = w;
     s_ab.words++;
     return res;
+}
+
+// A type A reader is silent, most of the time. Its decoder stays in one state then, and only the card is left, and the type B reader:
+// an answer of a type A card can look like one. Takes the words up to the
+// first that needs more than that, from s_ab.next on, n at most. Returns how many, full: the trace has no room for an answer
+static RAMFUNC uint32_t sniff14ab_silence(const uint16_t *buf, uint32_t n, bool *full) {
+    sniff14ab_soft_t *a = &s_ab.sa;
+    const tUart14a *ua = GetUart14a();
+    if (s_ab.type != SNIFF14AB_A || s_ab.have_first || s_ab.rate_tag || s_ab.rate_rdr || s_ab.hbr_seen || s_ab.nego > 0 ||
+            s_ab.nego_set || s_ab.idle <= SNIFF14AB_ANSWER || ua->state != STATE_14A_UNSYNCD || ua->fourBits != 0xFFFFFFFF) {
+        return 0;
+    }
+
+    // two words a period: the type A reader at its idle level and the soft decoder in use, then four amplitudes
+    const uint16_t *first = buf + s_ab.next;
+    const uint16_t *end = first + (MIN(n, (uint32_t)(DMA_BUFFER_SIZE - s_ab.next)) & ~1);
+    const uint16_t *p = first;
+    while (p < end && (p[0] & 0xF3FE) == 0xF20A) {
+
+        // no answer, and none that starts: the decoder only counts. The last amplitudes may still be part of something
+        const uint16_t top = soft_lin[a->low];
+        if (a->state == 1 && a->learned >= 256 && s_ab.ub.state == UB_IDLE && SOFT(a->slot - 1) <= top && SOFT(a->slot - 2) <= top && SOFT(a->slot - 3) <= top) {
+            const uint32_t add = (7 - a->low) * 0x1111;
+            const uint16_t *q = p;
+            while (q < end && (q[0] & 0xFFFE) == 0xFE0A && (((q[1] + add) | q[1]) & 0x8888) == 0) {
+                q += 2;
+            }
+            const uint32_t periods = (q - p) / 2;
+            if (periods) {
+                p = q;
+                s_ab.words += periods;
+                a->slot += 4 * periods;
+                // the decoder looks back at nine
+                for (uint32_t i = 0; i < MIN(periods, 3U); i++) {
+                    const uint16_t w2 = p[-1 - 2 * (int)i];
+                    for (uint32_t k = 0; k < 4; k++) {
+                        SOFT(a->slot - 1 - 4 * i - k) = soft_lin[(w2 >> (4 * k)) & 0x0F];
+                    }
+                }
+                continue;
+            }
+        }
+
+        const uint32_t frames = s_ab.frames_a + s_ab.frames_b + s_ab.ignored;
+        bool res = true;
+        if (s_ab.ub.state != UB_IDLE || (p[0] & 0x0C00) != 0x0C00) {
+            res &= sniff14ab_reader_b((p[0] >> 11) & 0x01, 0);
+            res &= sniff14ab_reader_b((p[0] >> 10) & 0x01, 1);
+            if (s_ab.type != SNIFF14AB_B || s_ab.tag_active == false) {
+                s_ab.reader_b_active = (s_ab.ub.state > UB_SOF_LOW);
+            }
+        }
+        if (s_ab.type == SNIFF14AB_A) {
+            res &= sniff14ab_soft_word(p[1]);
+        }
+        *full = (res == false);
+        s_ab.words++;
+        p += 2;
+        // a frame may change more, the type and the bit rates
+        if (*full || frames != s_ab.frames_a + s_ab.frames_b + s_ab.ignored) {
+            break;
+        }
+    }
+
+    n = p - first;
+    if (n) {
+        s_ab.prev = p[-2];
+        s_ab.two = true;
+        s_ab.next += n;
+        s_ab.behind -= n;
+    }
+    return n;
 }
 
 static void sniff14ab_hbr_init(uint8_t *cmd, uint8_t *cmd_par, uint8_t *resp, uint8_t *resp_par) {
@@ -1145,7 +1232,25 @@ static RAMFUNC const char *sniff14ab_run(const uint16_t *buf, bool live, int *re
         if (left == 0) {
             // the address is one past the end for a moment
             left = sniff14ab_behind(((const uint16_t *)FPGA_SSC_DMA_RX_Current_Address() - buf) & (DMA_BUFFER_SIZE - 1));
-            left = MIN(left, 8);
+            // the second word of a period comes soon
+            if (left == 1 && s_ab.have_first == false && (buf[s_ab.next] & 0x03F8) == 0x0208) {
+                left = 0;
+                continue;
+            }
+            bool full = false;
+            if (left > 1 && sniff14ab_silence(buf, MIN(left, 64), &full)) {
+                left = 0;
+                if (full) {
+                    if (live == false) {
+                        why = "Trace full";
+                        break;
+                    }
+                    SniffLiveLost();
+                }
+                goto next;
+            }
+            // the second word of a period first: the short way needs both
+            left = MIN(left, s_ab.have_first ? 1U : 8U);
         }
         if (left == 0) {
             // `hw fpga config` put another image into the SRAM: it sends nothing at all
@@ -1175,6 +1280,7 @@ static RAMFUNC const char *sniff14ab_run(const uint16_t *buf, bool live, int *re
         s_ab.behind--;
         left--;
 
+next:
         if (s_ab.nego_set) {
             s_ab.nego_set = false;
             // the reader may send 1172 carrier cycles after the answer, 86 us

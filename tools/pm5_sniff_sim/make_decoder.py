@@ -136,9 +136,28 @@ if 'waits_pinned' in iso14443ab:
 lost = ring = ''
 if 'sniff14ab_behind' in iso14443ab:
     ring = '''    *rate = -1;
-    if (sniff14ab_behind(at) == 0) {
-        return 0;
+    // as sniff14ab_run() does
+    static unsigned left;
+    bool full = false;
+    if (left == 0) {
+        left = sniff14ab_behind(at);
+        if (left == 0) {
+            return 0;
+        }
+        if (left == 1 && s_ab.have_first == false && (ring[s_ab.next] & 0x03F8) == 0x0208) {
+            left = 0;
+            return 0;
+        }
+        const unsigned n = (left > 1) ? sniff14ab_silence(ring, MIN(left, 64), &full) : 0;
+        if (n) {
+            s_ab.next &= DMA_BUFFER_SIZE - 1;
+            left = 0;
+            if (s_ab.nego_set) { s_ab.nego_set = false; *rate = s_ab.rate_tag | (s_ab.rate_rdr << 2); }
+            return n;
+        }
+        left = MIN(left, s_ab.have_first ? 1 : 8);
     }
+    left--;
     const unsigned w = ring[s_ab.next];
     s_ab.next = (s_ab.next + 1) & (DMA_BUFFER_SIZE - 1);
     s_ab.behind--;
@@ -168,7 +187,8 @@ int decoder_word(unsigned w) {
     return -1;
 }
 
-// The decoder reads from the buffer of the DMA, at: the word that is written next. Returns false when it has all of them.
+// The decoder reads from the buffer of the DMA, at: the word that is written next. Returns how many it read,
+// 0 when it has all of them. More than one: the reader and the card are silent.
 // ring NULL: that version can't
 int decoder_read(const unsigned short *ring, unsigned at, int *rate) {
 %s

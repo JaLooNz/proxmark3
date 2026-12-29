@@ -99,10 +99,11 @@ int main(int c, char** v) {
         }
         while (cost && busy <= i) {
             int c;
-            if (!decoder_read(ring, at, &c)) {
+            const int n = decoder_read(ring, at, &c);
+            if (n == 0) {
                 break;
             }
-            busy = (busy > i - 1. ? busy : i) + cost;
+            busy = (busy > i - 1. ? busy : i) + (n > 1 ? 2 + n / 16. : 1) * cost;
         }
         for (int h = 1; h >= 0; h--) {
             d->ck_1356meg = h;
