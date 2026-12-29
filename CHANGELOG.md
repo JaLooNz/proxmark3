@@ -4,6 +4,7 @@ This project uses the changelog in accordance with [keepchangelog](http://keepac
 
 ## [unreleased][unreleased]
 - Changed `hf abc sniff`, `hf 14ab sniff` - PM5, tells when data was lost because the ARM was too slow (@JaLooNz)
+- Added `hf abc signal` - tells levels, timing, clock difference of reader and card from a raw `hf sniff` recording, and what will go wrong in a sniff (@JaLooNz)
 - Changed `hf abc sniff --live`, `hf 14ab sniff --live` - the PM5 stops the sniff when nobody takes the frames for 5 s, as after the client was killed (@JaLooNz)
 - Fixed `hf abc sniff --live` and `hf 14ab sniff --live` - they showed nothing and ignored Enter at a reader that polls without a pause (@JaLooNz)
 - Changed `data fitscore` - chip rate test ignores null correlator outputs instead of their rounding sign (@iceman1001)
