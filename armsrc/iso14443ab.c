@@ -80,7 +80,7 @@ typedef struct {
     uint16_t ring[SOFT_RING];   // amplitudes, newest at (slot - 1)
     uint32_t slot;              // slots so far
     uint16_t learned;           // slots since the reader went quiet
-    uint16_t noise;             // strongest of the first of them
+    uint32_t noise;             // sum of the first of them, then the mean of four
     uint8_t state;              // 0 learning, 1 waiting, 2 bits
     uint32_t next;              // the slot where the current bit ends
     uint32_t start;             // the slot where the start bit began
@@ -314,6 +314,8 @@ static void sniff14ab_select(uint8_t type) {
     if (type != s_ab.type) {
         s_ab.type = type;
         s_ab.switches++;
+        // half a character of a type B card would go on when type B comes back
+        sniff14ab_hbr_b_reset(&s_ab.tx);
     }
     s_ab.tag_active = false;
     Demod14aReset();
@@ -658,6 +660,10 @@ static void sniff14ab_soft_begin(uint32_t first) {
 
 #define SOFT(n) (a->ring[(n) & (SOFT_RING - 1)])
 
+static inline __attribute__((always_inline)) uint32_t sniff14ab_over(uint32_t v, uint32_t noise) {
+    return (v > noise) ? v - noise : 0;
+}
+
 // one slot, true when an answer is complete
 static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
     // 16 * sqrt(2) ^ n
@@ -669,12 +675,13 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
 
     if (a->state == 0) {
         // no answer within 1172 cycles of the last pause, the reader is active for 256 after it
-        a->noise = MAX(a->noise, v);
+        a->noise += v;
         // what is left of the pauses fades meanwhile
         if (a->learned == 24) {
             a->noise = 0;
         }
         if (++a->learned >= 46) {
+            a->noise = a->noise * 4 / 21;
             a->state = 1;
         }
         return false;
@@ -685,11 +692,18 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
         if (a->learned < 0xFFF0) {
             a->learned++;
         }
-        const uint32_t on = SOFT(n - 7) + SOFT(n - 6) + SOFT(n - 5) + SOFT(n - 4);
-        const uint32_t off = SOFT(n - 3) + SOFT(n - 2) + SOFT(n - 1) + v;
-        const uint32_t before = SOFT(n - 8) + SOFT(n - 9);
+        const uint32_t sum = SOFT(n - 7) + SOFT(n - 6) + SOFT(n - 5) + SOFT(n - 4);
+        // this runs for every slot of a silence: what is the case most of the time comes first
+        if (sum < 4 * 45) {
+            return false;
+        }
+        const uint32_t on = sniff14ab_over(sum, a->noise);
+        const uint32_t off = sniff14ab_over(SOFT(n - 3) + SOFT(n - 2) + SOFT(n - 1) + v, a->noise);
+        const uint32_t before = sniff14ab_over(SOFT(n - 8) + SOFT(n - 9), a->noise / 2);
         // a 0 follows with its second half on, a 1 with its first: slot n may be either edge
-        if (on < 4 * 45 || on < 6 * a->noise || 2 * off > on || 4 * before > on) {
+        // most answers come early, noise has more time to look like one later
+        const uint32_t least = ((a->learned < 256) ? 3 : 6) * a->noise / 2;
+        if (on < least || 2 * off > on || 4 * before > on) {
             return false;
         }
         // the grid: the first slot can be the tail of an edge, then the one after the fourth holds the rest of it
@@ -707,8 +721,8 @@ static RAMFUNC bool sniff14ab_soft_slot(uint8_t amp) {
         return false;
     }
     const uint32_t b = a->next - 8;
-    const uint32_t h1 = SOFT(b) + SOFT(b + 1) + SOFT(b + 2) + SOFT(b + 3);
-    const uint32_t h2 = SOFT(b + 4) + SOFT(b + 5) + SOFT(b + 6) + SOFT(b + 7);
+    const uint32_t h1 = sniff14ab_over(SOFT(b) + SOFT(b + 1) + SOFT(b + 2) + SOFT(b + 3), a->noise);
+    const uint32_t h2 = sniff14ab_over(SOFT(b + 4) + SOFT(b + 5) + SOFT(b + 6) + SOFT(b + 7), a->noise);
     const uint32_t hi = MAX(h1, h2);
     const uint32_t lo = MIN(h1, h2);
 
@@ -1093,6 +1107,8 @@ int SniffIso14443ab(bool felica, bool live) {
         switch_off();
         return PM3_EIO;
     }
+    // the decoders fall behind now and then, the buffer is there for that at its end as well
+    FPGA_SSC_DMA_RX_Loop();
 
     const sniff_live_source_t source = {
         .signal = sniff14ab_signal,
@@ -1108,6 +1124,7 @@ int SniffIso14443ab(bool felica, bool live) {
     // nothing is printed before the live frames are out
     const char *why = "";
     uint16_t *upTo = dma->buf;
+    int most_behind = 0;
     uint32_t start = GetTickCount();
     LED_A_ON();
 
@@ -1140,6 +1157,7 @@ int SniffIso14443ab(bool felica, bool live) {
             SniffLiveLost();
         }
         upTo++;
+        most_behind = MAX(most_behind, behind_by);
 
         if (s_ab.nego_set) {
             s_ab.nego_set = false;
@@ -1153,7 +1171,7 @@ int SniffIso14443ab(bool felica, bool live) {
             upTo = dma->buf;
 
             if (FPGA_SSC_DMA_RX_Done()) {
-                FPGA_SSC_DMA_RX_Refresh_Repeat(dma->buf, DMA_BUFFER_SIZE);
+                FPGA_SSC_DMA_RX_Done_Clear();
                 WDT_HIT();
 
                 // USB only while neither side is mid-frame
@@ -1215,6 +1233,8 @@ int SniffIso14443ab(bool felica, bool live) {
     if (s_ab.fragments) {
         Dbprintf("  Card fragments......... %u ( noise before an answer, EMD )", s_ab.fragments);
     }
+    // near all of it: words were lost, the times are too short and frames are broken
+    Dbprintf("  Buffer used............ " _YELLOW_("%d") " of %d words", most_behind, DMA_BUFFER_SIZE);
     Dbprintf("  Type switches.......... %u", s_ab.switches);
     Dbprintf("  Ignored reader frames.. %u", s_ab.ignored);
     Dbprintf("  Trace length........... " _YELLOW_("%u"), BigBuf_get_traceLen());

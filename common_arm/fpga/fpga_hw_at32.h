@@ -176,6 +176,18 @@ STATIC_FORCE_INLINE void FPGA_SSC_DMA_RX_Refresh_Single(void *buf, uint16_t len)
     FPGA_SSC_DMA_RX_Enable();
 }
 
+// From FpgaSetupSscRxDmaRepeat() on, the DMA goes on at the start of the buffer by itself. Without this it stops at the
+// end until it is refreshed, and what comes in the meantime is lost. Do not refresh then, clear the flag only.
+STATIC_FORCE_INLINE void FPGA_SSC_DMA_RX_Loop(void) {
+    FPGA_SSC_DMA_RX_Disable();
+    DMA_CHANNEL_SSC->ctrl_bit.lm = 1;
+    FPGA_SSC_DMA_RX_Enable();
+}
+
+STATIC_FORCE_INLINE void FPGA_SSC_DMA_RX_Done_Clear(void) {
+    DMA_SSC->clr = DMA_SSC_RX_DONE_FLAG & 0x0FFFFFFF;
+}
+
 STATIC_FORCE_INLINE bool FPGA_SSC_DMA_RX_Primary_Done(void) {
     // AT32 has no "primary + next" double buffer. The single-shot DMA simply
     // stops when the buffer is full, and that is the normal end of one
